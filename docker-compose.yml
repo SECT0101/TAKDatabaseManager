@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# TDBM. install-tdbm.sh puts this in /opt/tdbm, writes tdbm.env, .env and docker-compose.override.yml
+# next to it (network, TAK mounts), and runs it.
+name: tdbm
+services:
+  tdbm:
+    build: .
+    image: tdbm:1.0.2
+    container_name: tdbm
+    restart: unless-stopped
+    env_file: tdbm.env
+    volumes:
+      - ./data:/data
+      # TAK_REAL = /opt/tak with any symlink resolved (container TAK Server on arm64); set in .env
+      - ${TAK_REAL:-/opt/tak}/CoreConfig.xml:/tak/CoreConfig.xml:ro
+      - ${TAK_REAL:-/opt/tak}/certs/files:/tak/certs/files:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]   # read TAK Server's config and certificate files
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TDBM</title>
+<link rel="icon" href="/static/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/icon-256.png">
+<link rel="stylesheet" href="/static/app.css?v={{v}}">
+<script src="/static/theme.js?v={{v}}"></script>
+<script src="/static/app.js?v={{v}}" defer></script>
+</head>
+<body>
+<header class="banner">
+  <img class="banner-patch" src="/static/patch-160.png" alt="TDBM">
+  <div class="banner-text">
+    <div class="banner-title">TAK DATABASE MANAGER</div>
+    <div class="banner-sub">&gt; TDBM v<span id="version"></span>_ &nbsp; backups &nbsp;|&nbsp; cleanup &nbsp;|&nbsp; users &amp; groups &nbsp;|&nbsp; data sync &nbsp;|&nbsp; maintenance</div>
+  </div>
+  <img class="banner-round" src="/static/round-160.png" alt="TAK the Planet">
+</header>
+
+<div class="safety ro" id="safety">
+  <span class="lock" id="safety-lock">READ-ONLY</span>
+  <span id="safety-text">Looking around is safe: nothing can change. Turn on Maintenance Mode to make changes.</span>
+  <button type="button" id="btn-mm">Turn on Maintenance Mode</button>
+  <span class="who">Signed in as <b id="user"></b> &nbsp;·&nbsp; <span id="dbline"></span> &nbsp;·&nbsp; <button type="button" class="link" id="btn-about">About</button><span id="logout-wrap" hidden> &nbsp;·&nbsp; <button type="button" class="link" id="btn-logout">Sign out</button></span> &nbsp;·&nbsp; <select class="themesel" data-theme-select aria-label="Theme" title="Device follows this computer's light/dark setting"><option value="auto">Theme: device</option><option value="day">Theme: day</option><option value="night">Theme: night</option></select></span>
+</div>
+
+<nav class="tabs" id="tabs">
+  <button type="button" data-tab="dash" class="active">Dashboard</button>
+  <button type="button" data-tab="backups">Backups</button>
+  <button type="button" data-tab="cleanup">Cleanup</button>
+  <button type="button" data-tab="users">Users &amp; Groups</button>
+  <button type="button" data-tab="missions">Data Sync</button>
+  <button type="button" data-tab="files">Data Packages</button>
+  <button type="button" data-tab="cot">CoT</button>
+  <button type="button" data-tab="maint">Maintenance</button>
+  <button type="button" data-tab="fixit">Fix-It</button>
+  <button type="button" data-tab="sql">SQL</button>
+  <button type="button" data-tab="history">History &amp; Undo</button>
+  <button type="button" data-tab="audit">Audit Log</button>
+  <button type="button" data-tab="settings">Settings</button>
+</nav>
+
+<main>
+<!-- ======================= Dashboard ======================= -->
+<section class="tab" id="tab-dash">
+  <div class="cards" id="dash-cards"></div>
+  <h3>Needs attention</h3>
+  <ul class="warnings" id="dash-warn"></ul>
+  <div class="panel">
+    <h3>Biggest tables</h3>
+    <table class="list" id="dash-tables"><thead><tr><th>Table</th><th>What it holds</th><th class="num">Rows</th><th class="num">Size</th><th style="width:30%">Share of the database</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="btnrow"><button type="button" id="dash-refresh">Refresh</button></div>
+</section>
+
+<!-- ======================= Backups ======================= -->
+<section class="tab" id="tab-backups" hidden>
+  <div class="panel">
+    <h3>Make a backup</h3>
+    <div class="row">
+      <label>Label: <input type="text" id="bk-label" maxlength="120" placeholder="e.g. Before the TAK 5.6 upgrade" style="width:320px"></label>
+      <label class="check"><input type="checkbox" id="bk-verify" checked> Test-restore it afterwards (recommended)</label>
+      <button type="button" class="primary" id="bk-make">Back up now</button>
+    </div>
+    <div class="note">TAK Server keeps running. The backup is the whole database (pg_dump), plus copies of CoreConfig.xml, UserAuthenticationFile.xml and the retention policy for your records. Making or checking a backup never changes anything, so it works without Maintenance Mode. A downloaded backup holds the whole database and CoreConfig.xml with its passwords: keep it as safe as the server.</div>
+    <div class="row"><span id="bk-disk"></span></div>
+  </div>
+  <div class="panel" id="bk-restore-state" hidden></div>
+  <div class="panel">
+    <div class="row"><h3 style="margin:0">Backups on this server</h3><span class="grow"></span>
+      <label class="button" style="cursor:pointer"><input type="file" id="bk-upload" hidden accept=".tar,.dump,.backup,.pgdump">Upload a backup...</label></div>
+    <div class="scrollbox"><table class="list" id="bk-table"><thead><tr><th>Made</th><th>Label</th><th>Kind</th><th class="num">Size</th><th>Checked</th><th>PostgreSQL / schema</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div class="panel">
+    <h3>Schedule and keeping</h3>
+    <div class="grid2" style="max-width:720px">
+      <label for="sch-on">Scheduled backups:</label><label class="check"><input type="checkbox" id="sch-on"> on</label>
+      <label for="sch-every">How often:</label><div class="row"><select id="sch-every"><option value="daily">Every day</option><option value="weekly">Every week on</option></select>
+        <select id="sch-wd"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select>
+        at <input type="text" id="sch-time" class="w160" style="width:70px" placeholder="02:30"> UTC</div>
+      <label for="sch-verify">Check:</label><label class="check"><input type="checkbox" id="sch-verify"> Test-restore each scheduled backup</label>
+      <label for="ret-keep">Keep:</label><div class="row">the newest <input type="number" id="ret-keep" min="1" max="500" style="width:70px"> scheduled backups, none older than <input type="number" id="ret-days" min="1" max="3650" style="width:70px"> days</div>
+      <span class="lbl"></span><label class="check"><input type="checkbox" id="ret-manual"> Never remove backups made by hand or uploaded</label>
+    </div>
+    <div class="btnrow"><button type="button" id="sch-save">Save schedule</button><span class="note inline">The newest backup is never removed automatically.</span></div>
+  </div>
+  <div class="panel">
+    <h3>Database copies kept by restores</h3>
+    <div class="note">A restore never overwrites the live database: the old one is renamed and kept here, so you can roll back. Remove copies when you are sure.</div>
+    <table class="list" id="bk-copies"><thead><tr><th>Database</th><th>Why it is kept</th><th class="num">Size</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+
+<!-- ======================= Cleanup ======================= -->
+<section class="tab" id="tab-cleanup" hidden>
+  <div class="note">Every cleanup shows exactly what it would remove first. Nothing is removed until you confirm. A copy of every removed row is kept for <b id="cl-undodays"></b> days, so <b>History &amp; Undo</b> can put it back.</div>
+  <div class="tools" id="cl-tools"></div>
+</section>
+
+<!-- ======================= Users & Groups ======================= -->
+<section class="tab" id="tab-users" hidden>
+  <div class="subtabs"><button type="button" data-sub="u" class="active">Users</button><button type="button" data-sub="g">Groups</button><button type="button" data-sub="d">Devices</button></div>
+  <div id="sub-u">
+    <div class="note" id="us-src"></div>
+    <div class="filter">
+      <input type="search" id="us-q" placeholder="Search name or group">
+      <select id="us-f"><option value="">All users</option><option value="nogroups">No groups</option><option value="stale">Not seen for 90+ days</option><option value="never">Never connected</option><option value="disabled">Disabled</option><option value="device">Devices with no user</option></select>
+      <span class="count" id="us-count"></span><span class="grow"></span><button type="button" id="us-refresh">Refresh</button>
+    </div>
+    <div class="scrollbox"><table class="list" id="us-table"><thead><tr><th>User</th><th>Where</th><th>Groups</th><th>Devices</th><th>Last seen</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div id="sub-g" hidden>
+    <div class="panel">
+      <div class="row"><b>Group use</b> <span class="note inline" id="gr-scan-time"></span><span class="grow"></span><button type="button" id="gr-scan">Scan group use</button></div>
+      <div class="note">TAK Server tags every CoT, Data Sync and data package with the groups it belongs to. A scan reads every table once to count which groups are really used. <b>Orphaned</b> = data is still tagged with the group, but no user has it any more (often a renamed group: merge it into the new one). <b>Unused</b> = nothing uses it; it can be removed.</div>
+    </div>
+    <div class="filter"><input type="search" id="gr-q" placeholder="Search group"><select id="gr-f"><option value="">All groups</option><option value="orphaned">Orphaned</option><option value="unused">Unused</option><option value="in use">In use</option></select>
+      <span class="grow"></span><button type="button" id="gr-del">Remove selected unused groups...</button></div>
+    <div class="scrollbox"><table class="list" id="gr-table"><thead><tr><th class="cb"></th><th>Group</th><th>Status</th><th>In</th><th class="num">Members</th><th class="num">Tagged rows</th><th>Last data</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <div id="sub-d" hidden>
+    <div class="filter"><input type="search" id="dv-q" placeholder="Search callsign, user, UID"><span class="count" id="dv-count"></span></div>
+    <div class="scrollbox"><table class="list" id="dv-table"><thead><tr><th>Callsign</th><th>User</th><th>UID</th><th>Groups (last connect)</th><th>Client</th><th>Last seen</th><th class="num">Events</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ======================= Data Sync (missions) ======================= -->
+<section class="tab" id="tab-missions" hidden>
+  <div class="filter"><input type="search" id="ms-q" placeholder="Search Data Sync"><select id="ms-f"><option value="">All Data Syncs</option><option value="inactive">No activity for 90+ days</option><option value="nosubs">No subscribers</option><option value="empty">Empty</option></select>
+    <span class="count" id="ms-count"></span><span class="grow"></span><button type="button" id="ms-del">Delete selected...</button></div>
+  <div class="scrollbox"><table class="list" id="ms-table"><thead><tr><th class="cb"></th><th>Data Sync</th><th>Groups</th><th>Owner</th><th class="num">Subscribers</th><th class="num">Items</th><th class="num">Files</th><th>Last activity</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<!-- ======================= Data Packages (resource table) ======================= -->
+<section class="tab" id="tab-files" hidden>
+  <div class="filter"><input type="search" id="fl-q" placeholder="Search name, file, submitter or hash"><button type="button" id="fl-search">Search</button>
+    <span class="count" id="fl-count"></span><span class="grow"></span><button type="button" id="fl-exp">Set expiration...</button><button type="button" id="fl-del">Delete selected...</button></div>
+  <div class="scrollbox"><table class="list" id="fl-table"><thead><tr><th class="cb"><input type="checkbox" id="fl-all"></th><th>Name</th><th>File</th><th class="num">Size</th><th>Submitter</th><th>Uploaded</th><th>Groups</th><th>Data Syncs</th><th>Expires</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<!-- ======================= CoT ======================= -->
+<section class="tab" id="tab-cot" hidden>
+  <div class="panel"><h3>CoT stored per month</h3><div class="chart" id="cot-chart"></div><div class="chartlabels" id="cot-chart-l"></div></div>
+  <div class="panel">
+    <h3>Export a track or CoT history</h3>
+    <div class="row">
+      <label>Callsign <input type="text" id="ex-cs" class="w160"></label>
+      <label>or UID <input type="text" id="ex-uid" class="w200"></label>
+      <label>Type starts with <input type="text" id="ex-type" style="width:90px" placeholder="a-f"></label>
+      <label>From <input type="date" id="ex-from"></label><label>to <input type="date" id="ex-to"></label>
+      <button type="button" id="ex-kml">Download KML</button><button type="button" id="ex-csv">Download CSV</button>
+    </div>
+    <div class="note">KML opens in Google Earth, ATAK and WinTAK (one line per device plus its last point). Up to 200,000 points.</div>
+  </div>
+  <div class="split2">
+    <div class="panel"><h3>Types</h3><table class="list" id="cot-types"><thead><tr><th>CoT type</th><th class="num">Rows</th><th>Newest</th></tr></thead><tbody></tbody></table></div>
+    <div class="panel"><h3>Busiest UIDs (last 30 days)</h3><div class="btnrow"><button type="button" id="cot-uids-load">Load</button></div><table class="list" id="cot-uids"><thead><tr><th>Callsign</th><th>UID</th><th class="num">Rows</th><th>Last</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ======================= Maintenance ======================= -->
+<section class="tab" id="tab-maint" hidden>
+  <div class="panel">
+    <h3>TAK Server</h3>
+    <div class="row" id="mt-tak"></div>
+  </div>
+  <div class="panel">
+    <div class="row"><h3 style="margin:0">Running queries</h3><span class="grow"></span><button type="button" id="mt-refresh">Refresh</button></div>
+    <div class="scrollbox"><table class="list" id="mt-act"><thead><tr><th>PID</th><th>App</th><th>From</th><th>State</th><th class="num">Running</th><th>Waiting for</th><th>Query</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div id="mt-locks"></div>
+  </div>
+  <div class="panel">
+    <div class="row"><h3 style="margin:0">Tables</h3><span class="grow"></span><button type="button" id="mt-vac-all">VACUUM ANALYZE all tables</button></div>
+    <div class="note">VACUUM makes the space of deleted rows reusable and refreshes statistics; TAK Server keeps working. VACUUM FULL gives the space back to the disk but locks the table while it runs (TAK Server waits) and needs as much free disk as the table.</div>
+    <div class="scrollbox"><table class="list" id="mt-tables"><thead><tr><th>Table</th><th class="num">Rows</th><th class="num">Dead rows</th><th class="num">Size</th><th>Last vacuum</th><th>Last analyze</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<!-- ======================= Fix-It ======================= -->
+<section class="tab" id="tab-fixit" hidden>
+  <div class="row"><b>Health check</b><span class="grow"></span><button type="button" id="fx-run" class="primary">Run all checks</button></div>
+  <ul class="warnings" id="fx-list" style="margin-top:10px"></ul>
+  <div class="panel">
+    <h3>Why can't someone see a Data Sync?</h3>
+    <div class="row"><label>User <input type="text" id="fx-user" class="w160" list="fx-users"></label><datalist id="fx-users"></datalist>
+      <label>Data Sync (optional) <input type="text" id="fx-mission" class="w200"></label><button type="button" id="fx-check">Check</button></div>
+    <div id="fx-access"></div>
+  </div>
+</section>
+
+<!-- ======================= SQL ======================= -->
+<section class="tab" id="tab-sql" hidden>
+  <div class="split2">
+    <div class="panel saved"><h3>Ready-made queries</h3><div id="sq-saved"></div></div>
+    <div>
+      <div class="panel">
+        <textarea class="sql" id="sq-text" spellcheck="false" placeholder="SELECT ..."></textarea>
+        <div class="row" style="margin-top:6px">
+          <button type="button" class="primary" id="sq-run">Run (read only)</button>
+          <label class="check"><input type="checkbox" id="sq-expert"> Expert mode: allow UPDATE / DELETE / INSERT</label>
+          <span class="grow"></span><span class="note inline" id="sq-info"></span>
+        </div>
+        <div class="note">Read queries run in a read-only transaction and stop after 60 seconds. In Expert mode a change runs inside an open transaction: you see how many rows it changed and then Commit or Roll back within 2 minutes. There is no undo for the console, so it needs a backup from the last 24 hours. DROP, ALTER, TRUNCATE and similar are blocked.</div>
+      </div>
+      <div id="sq-pending"></div>
+      <div class="scrollbox" style="max-height:60vh"><table class="list" id="sq-result"><thead></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= History ======================= -->
+<section class="tab" id="tab-history" hidden>
+  <div class="panel"><div class="row"><span id="hi-undo"></span><span class="grow"></span><button type="button" id="hi-purge">Remove old undo copies...</button></div></div>
+  <div class="scrollbox"><table class="list" id="hi-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Rows</th><th>State</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<!-- ======================= Audit ======================= -->
+<section class="tab" id="tab-audit" hidden>
+  <div class="filter"><input type="search" id="au-q" placeholder="Search"><button type="button" id="au-search">Search</button><span class="grow"></span><a class="button" href="/api/audit.csv" download>Download CSV</a></div>
+  <div class="scrollbox"><table class="list" id="au-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<!-- ======================= Settings ======================= -->
+<section class="tab" id="tab-settings" hidden>
+  <fieldset><legend>Safety</legend>
+    <div class="grid2">
+      <label for="st-mm">Maintenance Mode lasts:</label><div class="row"><input type="number" id="st-mm" min="5" max="240" style="width:80px"> minutes, then turns itself off</div>
+      <label for="st-undo">Keep undo copies for:</label><div class="row"><input type="number" id="st-undo" min="1" max="365" style="width:80px"> days</div>
+      <label for="st-stale">"Not seen" means:</label><div class="row"><input type="number" id="st-stale" min="7" max="3650" style="width:80px"> days without a connection</div>
+      <label for="st-restart">During a restore:</label><label class="check"><input type="checkbox" id="st-restart"> Stop TAK Server, swap the database, start it again <span class="muted" id="st-restart-note"></span></label>
+      <label for="st-prot">Protected names:</label><div><input type="text" id="st-prot" style="width:100%;max-width:520px"><div class="note">Users and groups (comma separated) TDBM never removes or changes. Your own account and infra-TAK's service accounts are always protected.</div></div>
+    </div>
+    <div class="btnrow"><button type="button" class="primary" id="st-save">Save</button></div>
+  </fieldset>
+  <fieldset id="st-admins" hidden><legend>TDBM admins</legend>
+    <div class="note">This server has no Authentik, so TDBM has its own admin accounts.</div>
+    <table class="list" id="st-admin-list" style="max-width:420px"><tbody></tbody></table>
+    <div class="row" style="margin-top:8px"><input type="text" id="st-new-user" placeholder="User name" class="w160"><input type="password" id="st-new-pw" placeholder="Password (10+ characters)" class="w200"><button type="button" id="st-add">Add admin</button></div>
+    <div class="row" style="margin-top:8px"><input type="password" id="st-my-pw" placeholder="New password for you" class="w200"><button type="button" id="st-pw">Change my password</button></div>
+  </fieldset>
+</section>
+</main>
+
+<div class="jobpanel" id="jobpanel" hidden><div class="jh"><span class="spin" id="job-spin"></span><span class="grow" id="job-title"></span><button type="button" id="job-full">Log</button><button type="button" id="job-close">Hide</button></div><pre id="job-log"></pre></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="dialog-head" id="modal-title"></div>
+    <div class="dialog-body" id="modal-body"></div>
+    <div class="dialog-foot" id="modal-foot"></div>
+  </div>
+</div>
+</body>
+</html>

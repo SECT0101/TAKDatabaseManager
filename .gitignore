@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+# installer/build.sh writes the installer here (it is attached to each release)
+dist/
+data/
+tdbm.env
+.env
+docker-compose.override.yml
+tls/

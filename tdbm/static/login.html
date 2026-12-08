@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - TDBM</title>
+<link rel="icon" href="/static/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/icon-256.png">
+<link rel="stylesheet" href="/static/app.css?v={{v}}">
+<script src="/static/theme.js?v={{v}}"></script>
+<script src="/static/login.js?v={{v}}" defer></script>
+</head>
+<body class="loginpage">
+<header class="banner">
+  <img class="banner-patch" src="/static/patch-160.png" alt="TDBM">
+  <div class="banner-text">
+    <div class="banner-title">TAK DATABASE MANAGER</div>
+    <div class="banner-sub">&gt; TDBM_ &nbsp; sign in</div>
+  </div>
+  <img class="banner-round" src="/static/round-160.png" alt="TAK the Planet">
+</header>
+<main>
+  <form class="loginbox" id="login" autocomplete="on">
+    <img src="/static/patch-420.png" alt="" class="loginpatch">
+    <label for="user">User name</label>
+    <input type="text" id="user" name="username" autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required>
+    <div class="errors" id="err" hidden></div>
+    <button type="submit" class="primary">Sign in</button>
+    <select class="themesel" data-theme-select aria-label="Theme" title="Device follows this computer's light/dark setting"><option value="auto">Theme: device</option><option value="day">Theme: day</option><option value="night">Theme: night</option></select>
+  </form>
+</main>
+</body>
+</html>
