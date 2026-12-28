@@ -273,8 +273,9 @@ def create_app():
         name = name.strip()[:64] if isinstance(name, str) else ''
         ok, msg = admins.login(name, password[:1024] if isinstance(password, str) else '', request.remote_addr)
         if not ok:
-            time.sleep(0.5)
-            audit(name, 'sign-in failed', {'from': request.remote_addr})
+            if admins.wrong(msg):       # a locked-out try costs nothing: no wait, and no line in the audit log
+                time.sleep(0.5)
+                audit(name, 'sign-in failed', {'from': request.remote_addr})
             return jsonify({'errors': [msg]}), 401
         sid = secrets.token_urlsafe(32)
         with sessions_lock:

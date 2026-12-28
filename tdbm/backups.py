@@ -27,6 +27,7 @@ from psycopg import sql
 
 from .db import DbError, UNDO_SCHEMA
 from .jobs import JobError
+from .maint import LEX
 
 ID_RE = re.compile(r'^b\d{8}-\d{6}(-[a-z0-9]{1,12})?$')
 HARMLESS = [re.compile(p, re.I) for p in (
@@ -167,18 +168,72 @@ class Backups:
         (re.compile(r'\bALTER\s+SYSTEM\b', re.I), 'changes the PostgreSQL server settings'),
         (re.compile(r'\b(CREATE|ALTER|DROP)\s+(ROLE|USER|GROUP)\b', re.I), 'changes database users'),
         (re.compile(r'\bCREATE\s+EVENT\s+TRIGGER\b', re.I), 'adds an event trigger'),
+        (re.compile(r"\bCOPY\b[^;]*\b(TO|FROM)\s+(E?'|\$)", re.I), 'reads or writes files on the database server'),
         (re.compile(r'\bSECURITY\s+DEFINER\b', re.I), 'adds a function that runs with its owner\'s rights'),
         (re.compile(r'\b(pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink\w*|pg_execute_server_program)\b', re.I),
          'reads or writes server files or other servers'),
-        (re.compile(r'\bCREATE\s+EXTENSION\b(?!\s+IF\s+NOT\s+EXISTS\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|uuid-ossp)\b)'
-                    r'(?!\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|uuid-ossp)\b)', re.I), 'installs an unexpected extension'),
+        (re.compile(r'\bCREATE\s+EXTENSION\b(?!\s+IF\s+NOT\s+EXISTS\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|"uuid-ossp")(?!\w))'
+                    r'(?!\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|"uuid-ossp")(?!\w))', re.I), 'installs an unexpected extension'),
     ]
 
+    # The only settings pg_dump puts in a dump. standard_conforming_strings can only be on: off changes how text is read.
+    SETTING = (r"SET (?:(?:statement_timeout|lock_timeout|idle_in_transaction_session_timeout|transaction_timeout|client_encoding|"
+               r"check_function_bodies|xmloption|client_min_messages|row_security|default_tablespace|default_table_access_method|"
+               r"default_with_oids|escape_string_warning) = (?:'[^']*'|[\w-]+)|standard_conforming_strings = '?on'?)")
     # everything pg_restore writes in the data part besides the rows themselves
-    DATA_LINE = re.compile(rb"^(--.*|SET [a-z_]+ = ('[^']*'|[\w-]+);|\\(un)?restrict \w+|"
-                           rb"SELECT pg_catalog\.set_config\('search_path', '[^']*', false\);|"
-                           rb"SELECT pg_catalog\.setval\('([^']|'')+', -?\d+, (true|false)\);)?$")
+    DATA_LINE = re.compile((r"^(--.*|" + SETTING + r";|\\(un)?restrict \w+|"
+                            r"SELECT pg_catalog\.set_config\('search_path', '[^']*', false\);|"
+                            r"REFRESH MATERIALIZED VIEW [\w.\"]+;|"
+                            r"SELECT pg_catalog\.setval\('([^']|'')+', -?\d+, (true|false)\);)?$").encode())
     COPY_LINE = re.compile(rb'^COPY [\w."]+ \([^)]*\) FROM stdin;$')
+
+    # The kinds of statement a dump's schema part is made of. Text is '' here and comments are gone (see statements()).
+    SCHEMA_STATEMENT = re.compile(
+        r"SET \w+ = [\w'-]+$|SELECT pg_catalog\.set_config\('', '', false\)$|REFRESH MATERIALIZED VIEW [\w.\"]+$|"
+        r"CREATE (OR REPLACE )?(UNLOGGED TABLE|TABLE|(UNIQUE )?INDEX|SEQUENCE|(RECURSIVE )?VIEW|MATERIALIZED VIEW|SCHEMA|TYPE|DOMAIN|"
+        r"FUNCTION|PROCEDURE|AGGREGATE|(CONSTRAINT )?TRIGGER|RULE|STATISTICS|CAST|OPERATOR|COLLATION|TEXT SEARCH|POLICY|EXTENSION)\b|"
+        r"ALTER (TABLE|INDEX|SEQUENCE|VIEW|MATERIALIZED VIEW|SCHEMA|TYPE|DOMAIN|FUNCTION|PROCEDURE|AGGREGATE|TRIGGER|STATISTICS|"
+        r"OPERATOR|COLLATION|TEXT SEARCH|DEFAULT PRIVILEGES)\b|"
+        r"(COMMENT ON|GRANT|REVOKE)\b|"
+        r"SELECT \* FROM pg_catalog\.pg_restore_\w+_stats\([\w\s':.,\"\[\]-]*\)$", re.I)
+
+    @staticmethod
+    def statements(text):
+        """The statements of a dump's SQL as PostgreSQL would split it, without comments: pairs of (every text emptied
+        and spaces single, as written). None when a quote or a comment isn't closed or a text hides what it says."""
+        text = re.sub(r'^\\(un)?restrict \w+$', '', text, flags=re.M)      # lines for psql that pg_restore adds itself
+        kept, out = [], []
+
+        def keep(m):
+            if m.group('comment'):
+                return ' '
+            kept.append(m.group(0))
+            return '\0%d\0' % (len(kept) - 1)
+
+        if '\0' in text:
+            return None
+        for part in LEX.sub(keep, text).split(';'):
+            if re.search(r"""/\*|\*/|['"]|\$\w*\$|\bU&""", part, re.I):
+                return None
+            bare = re.sub('\0(\\d+)\0', lambda m: kept[int(m.group(1))] if kept[int(m.group(1))][0] == '"' else "''", part)
+            bare = re.sub(r'\s+', ' ', bare).strip()
+            if bare:
+                out.append((bare, re.sub('\0(\\d+)\0', lambda m: kept[int(m.group(1))], part).strip()))
+        return out
+
+    def suspect(self, bare, full):
+        """What is wrong with one statement of a dump's schema part, or None."""
+        if not self.SCHEMA_STATEMENT.match(bare) or bare[:4].upper() == 'SET ' and not re.fullmatch(self.SETTING, full):
+            return 'runs a statement that does not belong in a backup (%s)' % ' '.join(bare.split(' ')[:3])[:60]
+        if re.match(r'(COMMENT ON|GRANT|REVOKE|SELECT)\b', bare, re.I):      # only words, nothing that runs
+            return None
+        if re.match(r'CREATE (OR REPLACE )?(FUNCTION|PROCEDURE)\b', bare, re.I):
+            langs = re.findall(r"""\bLANGUAGE ?("[^"]*"|''|[^\s,()]+)""", bare, re.I)
+            if set(x.strip('"').lower() for x in langs) - {'sql', 'plpgsql'}:
+                return 'adds server code in an unsafe language'
+            if re.search(r"\bAS\s+E'", full, re.I):         # pg_dump never writes a function's code that way
+                return 'adds a function with its code written in an unusual way'
+        return next((why for rx, why in self.SUSPECT if rx.search(full)), None)
 
     def screen(self, dump):
         """Problems found in an uploaded dump, before anything restores it (a dump is SQL that runs as the
@@ -197,8 +252,12 @@ class Backups:
             if r.returncode != 0:
                 return ['pg_restore cannot read its statistics']
             text += r.stdout
-        for rx, why in self.SUSPECT:
-            if rx.search(text) and why not in found:
+        parts = self.statements(text)
+        if parts is None:
+            found.append('has a quote or a comment that is not closed, or a hidden name')
+        for bare, full in parts or []:
+            why = self.suspect(bare, full)
+            if why and why not in found:
                 found.append(why)
         # the data part: the rows of each table, and between them only lines pg_dump itself writes
         p = subprocess.Popen([tool, '--data-only', '-f', '-', dump], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

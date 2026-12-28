@@ -17,6 +17,7 @@ import time
 
 NAME_RE = re.compile(r'^[A-Za-z0-9._@-]{2,64}$')
 MIN_PASSWORD = 10
+LOCKED = 'Too many failed sign-ins. Try again in 15 minutes.'
 _N, _R, _P = 2 ** 14, 8, 1
 _lock = threading.Lock()
 
@@ -127,6 +128,11 @@ class Admins:
         limit = 20 if key.startswith('a:') else 5
         self._fails[key] = (0, now + 900, now) if n >= limit else (n, 0, now)
 
+    @staticmethod
+    def wrong(msg):
+        """Whether login() checked the password (False: that name or address is locked out)."""
+        return msg != LOCKED
+
     def login(self, name, pw, addr):
         """Returns (ok, message)."""
         # a name is locked only for the address that guessed wrong, so nobody can lock an admin out
@@ -134,7 +140,7 @@ class Admins:
         a = client_key(addr)
         keys = ('n:%s|%s' % ((name or '').lower(), a), 'a:' + a)
         if any(self._locked(k) for k in keys):
-            return False, 'Too many failed sign-ins. Try again in 15 minutes.'
+            return False, LOCKED
         rec = self._load().get(name or '')
         # check a hash even for unknown names, so timing does not tell which names exist
         ok = check_password(pw or '', rec['hash'] if rec else hash_password('x'))

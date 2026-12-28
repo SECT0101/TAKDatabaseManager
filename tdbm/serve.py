@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Starts TDBM in the container.
 
-Behind Caddy (no TDBM_TLS): gunicorn on TDBM_BIND (127.0.0.1), as before.
-Own HTTPS (TDBM_TLS=1): gunicorn on a socket file inside the container, which nothing outside the
-container can reach, and the front door (frontdoor.py) on TDBM_BIND in front of it. If either stops,
-the container stops and Docker starts it again.
+Gunicorn listens on a socket file inside the container, which nothing outside the container can
+reach, and the front door (frontdoor.py) in front of it on TDBM_BIND: with its own HTTPS (TDBM_TLS=1),
+or behind Caddy as plain HTTP on 127.0.0.1. If either stops, the container stops and Docker starts it again.
 """
 import os
 import signal
@@ -23,9 +22,8 @@ def gunicorn_cmd(bind):
 
 def main():
     bind = os.environ.get('TDBM_BIND', '127.0.0.1:8098')
-    if not os.environ.get('TDBM_TLS'):
-        os.execvp(sys.executable, gunicorn_cmd(bind))
-    env = dict(os.environ, TDBM_BEHIND_PROXY='1')
+    tls = bool(os.environ.get('TDBM_TLS'))
+    env = dict(os.environ, TDBM_BEHIND_PROXY='1') if tls else dict(os.environ)
     try:
         os.unlink(SOCKET)
     except FileNotFoundError:
@@ -39,7 +37,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: (app.terminate(), os._exit(0)))
     from .frontdoor import run
     try:
-        run(bind, SOCKET)
+        run(bind, SOCKET, tls)
     finally:
         app.terminate()
 

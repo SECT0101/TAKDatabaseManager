@@ -9,7 +9,7 @@
 > [!CAUTION]
 > **For experienced TAK Server admins.** TDBM works directly on TAK Server's database. It is built to be careful: read-only until Maintenance Mode is on, every change previewed, undo, and backups that can be test-restored. Even so, a wrong cleanup, restore or SQL change can remove data that your users and devices depend on. Use it only if you know how your TAK Server, its database and its users fit together. Make a backup first, and try changes on a test server before your live one.
 
-> Current version: 1.0.3
+> Current version: 1.0.4
 
 <p align="center"><img src="docs/screenshots/dashboard.png" width="900" alt="TDBM Dashboard"></p>
 
@@ -58,28 +58,28 @@ All screenshots use demo data.
 
 ## Quick start
 
-1. Download `TDBM-1.0.3.zip` from the latest release (the installer and `README.TXT`) and copy it to the TAK Server.
+1. Download `TDBM-1.0.4.zip` from the latest release (the installer and `README.TXT`) and copy it to the TAK Server.
 2. Unzip it and run the installer:
    ```
-   unzip -o TDBM-1.0.3.zip
-   sudo bash install-tdbm-1.0.3.sh
+   unzip -o TDBM-1.0.4.zip
+   sudo bash install-tdbm-1.0.4.sh
    ```
 3. Press Enter to accept the defaults. On infra-TAK the page is `https://db.<your domain>` behind Authentik; on a plain TAK Server the installer prints the HTTPS address and creates the first admin account.
 4. Open the page, check the **Dashboard**, and make your first backup on **Backups**.
 
 At the end the installer checks that the running TDBM is the build it just installed and stops with an error if the old one is still answering.
 
-To remove TDBM: `sudo bash install-tdbm-1.0.3.sh --uninstall` (keeps backups and history; add `--purge` to remove them too).
+To remove TDBM: `sudo bash install-tdbm-1.0.4.sh --uninstall` (keeps backups and history; add `--purge` to remove them too).
 
 ## infra-TAK Marketplace edition
 
 This is a separate edition for infra-TAK 10.5.1-alpha. TDBM gets a card in infra-TAK's Marketplace and a page in its console, with Deploy, Start, Restart, Stop, Update and Remove. The page is at `https://db.<your domain>`, and Authentik is the only sign-in.
 
-1. Download `TDBM-1.0.3-infra-TAK.zip` from the latest release and copy it to the infra-TAK server.
+1. Download `TDBM-1.0.4-infra-TAK.zip` from the latest release and copy it to the infra-TAK server.
 2. Unzip it and run the installer. It checks the server, shows what it will do and asks once:
    ```
-   unzip -o TDBM-1.0.3-infra-TAK.zip
-   sudo bash install-tdbm-infratak-1.0.3.sh
+   unzip -o TDBM-1.0.4-infra-TAK.zip
+   sudo bash install-tdbm-infratak-1.0.4.sh
    ```
 3. In infra-TAK, open **Marketplace**, then **TAK Database Manager**, and press **Deploy**.
 

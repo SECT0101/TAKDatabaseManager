@@ -256,6 +256,8 @@ DANGER = re.compile(r'\b(query_to_xml\w*|cursor_to_xml\w*|query_to_json|database
                     r'pg_switch_wal|pg_create_\w+|pg_drop_replication_slot|pg_replication_origin_\w+|set_config|'
                     r'pg_sleep\w*|pg_advisory\w*|pg_notify|txid_current|pg_import_system_collations|'
                     r'pg_logical_\w+|certificate_private_key|setval|ts_stat|ts_rewrite|'
+                    r'pg_backup_\w+|pg_stat_reset\w*|pg_log_\w+|pg_wal_replay_\w+|pg_copy_\w+_slot|pg_replication_slot_advance|'
+                    r'pg_sync_replication_slots|pg_(?:restore|clear)_\w+_stats|'
                     # PostGIS functions that add, change or drop tables and columns
                     r'addgeometrycolumn|dropgeometrycolumn|dropgeometrytable|updategeometrysrid|populate_geometry_columns|'
                     r'postgis_extensions_upgrade|createtopology|droptopology|copytopology|addtopogeometrycolumn|'
@@ -266,8 +268,10 @@ DANGER = re.compile(r'\b(query_to_xml\w*|cursor_to_xml\w*|query_to_json|database
 WRITE_TARGET = re.compile(r'\b(?:UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"[^"]+"|\w+)(?:\s*\.\s*(?:"[^"]+"|\w+))?)', re.I)
 # What PostgreSQL reads as one piece: quoted text of every kind, quoted names and comments. They are found in one pass, in
 # the order they come, so a quote inside one of them never hides what follows it.
-LEX = re.compile(r"""(?P<name>"(?:[^"]|"")*")|(?P<comment>--[^\n]*|/\*.*?\*/)|(?<![\w$])\$(?P<tag>\w*)\$.*?\$(?P=tag)\$|"""
-                 r"""(?<!\w)[eE]'(?:[^'\\]|''|\\.)*'|'(?:[^']|'')*'""", re.S)
+# A string that goes on after a line break is one string to PostgreSQL, and E'' rules hold for all of it.
+LEX = re.compile(r"""(?P<name>"(?:[^"]|"")*")|(?P<comment>--[^\n\r]*|/\*.*?\*/)|(?<![\w$])\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$|"""
+                 r"""(?<!\w)[eE]'(?:[^'\\]|''|\\.)*'(?:(?:[ \t\f\v]|--[^\n\r]*)*[\n\r](?:\s|--[^\n\r]*[\n\r])*'(?:[^'\\]|''|\\.)*')*|"""
+                 r"""'(?:[^']|'')*'""", re.S)
 WRITE = re.compile(r'^\s*(WITH\b.*\b(UPDATE|DELETE|INSERT)\b|UPDATE|DELETE|INSERT)\b', re.I | re.S)
 
 SAVED = [
@@ -357,6 +361,20 @@ class Console:
             raise DbError('EXPLAIN ANALYZE of a change would run it.')
         return t, is_write
 
+    @staticmethod
+    def _only_tak_tables(x, t):
+        """Asks PostgreSQL itself which tables the statement changes (EXPLAIN plans it and runs nothing)."""
+        x.execute('EXPLAIN (VERBOSE, FORMAT JSON) ' + t, prepare=True)
+        todo = [p['Plan'] for p in x.fetchone()[0] if 'Plan' in p]
+        while todo:
+            n = todo.pop()
+            todo += n.get('Plans') or []
+            if n.get('Node Type') == 'ModifyTable':
+                for r in [n] + (n.get('Target Tables') or []):
+                    name = r.get('Relation Name')
+                    if name and (r.get('Schema') != 'public' or name == 'spatial_ref_sys'):
+                        raise DbError('Expert mode only changes TAK Server tables (schema public), not %s.' % name)
+
     def run(self, text, write, user, limit=1000):
         t, is_write = self.check(text, write)
         c = self.db.connect()
@@ -367,6 +385,8 @@ class Console:
             x.execute("SET LOCAL statement_timeout = '%ds'" % (120 if is_write else 60))
             x.execute("SET LOCAL lock_timeout = '5s'")
             t0 = time.time()
+            if is_write:
+                self._only_tak_tables(x, t)
             x.execute(t, prepare=True)      # a prepared statement is one statement: PostgreSQL itself refuses a second
             ms = int((time.time() - t0) * 1000)
             cols, rows, more = [], [], False

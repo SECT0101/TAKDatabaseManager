@@ -2,6 +2,14 @@
 
 TDBM versions. Newest first.
 
+## 1.0.4
+Update recommended for every server.
+
+- Security: Expert mode in the SQL tab could still be made to change PostgreSQL's own tables, and a few server functions (such as resetting statistics) ran in read-only mode. It took an admin who was already signed in. PostgreSQL itself now says which tables a change touches before it runs, and only TAK Server's tables are allowed.
+- Security: the check of uploaded backups now accepts only the kinds of statement a real backup contains. Before, it looked for known bad ones, and a specially made file could get past it. Only upload backups you trust: code inside a database function can't be fully checked.
+- Security: requests sent very slowly can't block the page behind Caddy either. 1.0.3 fixed this only for TDBM's own HTTPS port.
+- Security, own admin accounts: sign-in tries from someone who is locked out no longer slow the page down or fill the audit log.
+
 ## 1.0.3 infra-TAK Marketplace edition
 An additional edition, with the same app: TDBM in infra-TAK's Marketplace, with Deploy, Update and Remove in the infra-TAK console and Authentik as the only sign-in. Made for infra-TAK 10.5.1-alpha.
 
