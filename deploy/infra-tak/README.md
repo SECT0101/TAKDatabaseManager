@@ -2,7 +2,7 @@
 
 These files let the [infra-TAK](https://github.com/takwerx/infra-TAK) console deploy TAK Database Manager (TDBM) from its Marketplace, the way it deploys Node-RED. They follow infra-TAK's guide for module authors (`docs/MODULE-DEVELOPMENT.md` in that project).
 
-The module isn't part of infra-TAK. `install-tdbm-infratak-1.0.4.sh` adds it to the console of infra-TAK 10.5.1-alpha.
+The module isn't part of infra-TAK. `install-tdbm-infratak-1.0.5.sh` adds it to the console of infra-TAK 10.5.1-alpha.
 
 ## What the module does
 
