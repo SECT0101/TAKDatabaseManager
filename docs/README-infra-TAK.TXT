@@ -1,4 +1,4 @@
-TAK Database Manager (TDBM) 1.0.3
+TAK Database Manager (TDBM) 1.0.4
 infra-TAK Marketplace edition
 =================================
 
@@ -18,11 +18,11 @@ NEEDS
     the server
 
 INSTALL
-1. Copy TDBM-1.0.3-infra-TAK.zip to the infra-TAK server and unzip it:
-     unzip -o TDBM-1.0.3-infra-TAK.zip
+1. Copy TDBM-1.0.4-infra-TAK.zip to the infra-TAK server and unzip it:
+     unzip -o TDBM-1.0.4-infra-TAK.zip
 2. Run the installer. It checks the server, shows what it will do and asks
    once:
-     sudo bash install-tdbm-infratak-1.0.3.sh
+     sudo bash install-tdbm-infratak-1.0.4.sh
 3. In infra-TAK, open Marketplace, then TAK Database Manager,
    and press Deploy. The build takes a few minutes.
 4. Open the page, check the Dashboard and make your first backup on the
@@ -40,7 +40,7 @@ a release made for the new infra-TAK version.
 
 REMOVE
 Press Remove on its page in infra-TAK, then:
-  sudo bash install-tdbm-infratak-1.0.3.sh --uninstall
+  sudo bash install-tdbm-infratak-1.0.4.sh --uninstall
 Its data stays on the server.
 
 LEGAL

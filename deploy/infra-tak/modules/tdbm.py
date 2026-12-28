@@ -31,8 +31,8 @@ NAME = 'TAK Database Manager'
 PRODUCT = 'TDBM'       # what the app calls itself
 GH_REPO = 'SECT0101/TAKDatabaseManager'      # where Update and Check look for the newest release
 REPO = f'https://github.com/{GH_REPO}.git'
-TAG = 'v1.0.3'
-SHA = '9093bdaacd886a74132fc685850afa20d666d2af'  # the commit TAG points to
+TAG = 'v1.0.4'
+SHA = 'a9e5dee75377a7342a20ca6befbc275a68520444'  # the commit TAG points to
 CHANNEL = 'release'           # the only update channel for now: GitHub's newest published release (not a pre-release)
 RELEASE_TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)$')
 VERSION_RE = re.compile(r'''(?m)^__version__\s*=\s*["'](\d+\.\d+\.\d+)["']\s*$''')
