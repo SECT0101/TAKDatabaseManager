@@ -255,7 +255,7 @@ DANGER = re.compile(r'\b(query_to_xml\w*|cursor_to_xml\w*|query_to_json|database
                     r'pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|pg_promote|'
                     r'pg_switch_wal|pg_create_\w+|pg_drop_replication_slot|pg_replication_origin_\w+|set_config|'
                     r'pg_sleep\w*|pg_advisory\w*|pg_notify|txid_current|pg_import_system_collations|'
-                    r'pg_logical_\w+|certificate_private_key|setval|'
+                    r'pg_logical_\w+|certificate_private_key|setval|ts_stat|ts_rewrite|'
                     # PostGIS functions that add, change or drop tables and columns
                     r'addgeometrycolumn|dropgeometrycolumn|dropgeometrytable|updategeometrysrid|populate_geometry_columns|'
                     r'postgis_extensions_upgrade|createtopology|droptopology|copytopology|addtopogeometrycolumn|'
@@ -264,6 +264,10 @@ DANGER = re.compile(r'\b(query_to_xml\w*|cursor_to_xml\w*|query_to_json|database
                     r'pg_authid|pg_shadow|pg_user_mappings?|pg_hba_file_rules|pg_ident_file_mappings|pg_file_settings|pg_config)\b', re.I)
 # write statements may only change TAK Server's own tables (schema public), never the system catalogs
 WRITE_TARGET = re.compile(r'\b(?:UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"[^"]+"|\w+)(?:\s*\.\s*(?:"[^"]+"|\w+))?)', re.I)
+# What PostgreSQL reads as one piece: quoted text of every kind, quoted names and comments. They are found in one pass, in
+# the order they come, so a quote inside one of them never hides what follows it.
+LEX = re.compile(r"""(?P<name>"(?:[^"]|"")*")|(?P<comment>--[^\n]*|/\*.*?\*/)|(?<![\w$])\$(?P<tag>\w*)\$.*?\$(?P=tag)\$|"""
+                 r"""(?<!\w)[eE]'(?:[^'\\]|''|\\.)*'|'(?:[^']|'')*'""", re.S)
 WRITE = re.compile(r'^\s*(WITH\b.*\b(UPDATE|DELETE|INSERT)\b|UPDATE|DELETE|INSERT)\b', re.I | re.S)
 
 SAVED = [
@@ -318,9 +322,13 @@ class Console:
             raise DbError('Type a query.')
         if len(t) > 20000:
             raise DbError('That query is too long.')
-        stripped = re.sub(r"'(?:[^']|'')*'", "''", t)
-        stripped = re.sub(r'"(?:[^"]|"")*"', '""', stripped)
-        stripped = re.sub(r'--[^\n]*|/\*.*?\*/', ' ', stripped, flags=re.S)
+        # `named` keeps the quoted names (to see which table a change is for), `stripped` does not
+        named = LEX.sub(lambda m: m.group(0) if m.group('name') else ' ' if m.group('comment') else "''", t)
+        stripped = LEX.sub(lambda m: '""' if m.group('name') else m.group(0), named)
+        if re.search(r'\bU&["\']', t, re.I):
+            raise DbError('Names and text written as U&"..." are not allowed in the console.')
+        if re.search(r"/\*|\*/|\$\w*\$", stripped) or stripped.replace("''", '').count("'") or stripped.replace('""', '').count('"'):
+            raise DbError('A quote or a comment in that query is not closed.')
         if ';' in stripped:
             raise DbError('One statement at a time.')
         d = DANGER.search(t)
@@ -336,12 +344,12 @@ class Console:
         if is_write and not write:
             raise DbError('That changes data. Turn on Expert mode to run it.')
         if is_write:
-            for tgt in WRITE_TARGET.findall(stripped):
+            for tgt in WRITE_TARGET.findall(named):
                 parts = [p.strip().strip('"').lower() for p in tgt.split('.')]
                 schema, table = (parts[0], parts[1]) if len(parts) == 2 else ('public', parts[0])
                 if schema != 'public' or table.startswith('pg_') or table in ('spatial_ref_sys',):
                     raise DbError('Expert mode only changes TAK Server tables (schema public), not %s.' % tgt)
-            if re.search(r'\bpg_catalog\b|\binformation_schema\b|\btdbm_undo\b', stripped, re.I):
+            if re.search(r'\bpg_catalog\b|\binformation_schema\b|\btdbm_undo\b', named, re.I):
                 raise DbError('Expert mode does not touch system catalogs or TDBM\'s undo copies.')
         if not is_write and not re.match(r'^\s*(SELECT|WITH|EXPLAIN|SHOW|VALUES|TABLE)\b', stripped, re.I):
             raise DbError('Only SELECT / WITH / EXPLAIN / SHOW, or UPDATE / DELETE / INSERT in Expert mode.')
@@ -359,7 +367,7 @@ class Console:
             x.execute("SET LOCAL statement_timeout = '%ds'" % (120 if is_write else 60))
             x.execute("SET LOCAL lock_timeout = '5s'")
             t0 = time.time()
-            x.execute(t)
+            x.execute(t, prepare=True)      # a prepared statement is one statement: PostgreSQL itself refuses a second
             ms = int((time.time() - t0) * 1000)
             cols, rows, more = [], [], False
             if x.description:

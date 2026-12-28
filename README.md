@@ -9,7 +9,7 @@
 > [!CAUTION]
 > **For experienced TAK Server admins.** TDBM works directly on TAK Server's database. It is built to be careful: read-only until Maintenance Mode is on, every change previewed, undo, and backups that can be test-restored. Even so, a wrong cleanup, restore or SQL change can remove data that your users and devices depend on. Use it only if you know how your TAK Server, its database and its users fit together. Make a backup first, and try changes on a test server before your live one.
 
-> Current version: 1.0.2
+> Current version: 1.0.3
 
 <p align="center"><img src="docs/screenshots/dashboard.png" width="900" alt="TDBM Dashboard"></p>
 
@@ -53,23 +53,23 @@ All screenshots use demo data.
 |---|---|
 | Server | Linux with TAK Server 5.x in `/opt/tak` (amd64 or arm64), installed by infra-TAK or by hand |
 | Docker | Docker Engine with the Compose plugin |
-| Database | TAK Server's PostgreSQL 13 to 17 (`cot`), found automatically from CoreConfig.xml |
+| Database | TAK Server's PostgreSQL 13 to 18 (`cot`), found automatically from CoreConfig.xml |
 | Sign-in | Authentik (`authentik Admins`) on infra-TAK, or TDBM's own admin accounts |
 
 ## Quick start
 
-1. Download `TDBM-1.0.2.zip` from the latest release (the installer and `README.TXT`) and copy it to the TAK Server.
+1. Download `TDBM-1.0.3.zip` from the latest release (the installer and `README.TXT`) and copy it to the TAK Server.
 2. Unzip it and run the installer:
    ```
-   unzip -o TDBM-1.0.2.zip
-   sudo bash install-tdbm-1.0.2.sh
+   unzip -o TDBM-1.0.3.zip
+   sudo bash install-tdbm-1.0.3.sh
    ```
 3. Press Enter to accept the defaults. On infra-TAK the page is `https://db.<your domain>` behind Authentik; on a plain TAK Server the installer prints the HTTPS address and creates the first admin account.
 4. Open the page, check the **Dashboard**, and make your first backup on **Backups**.
 
 At the end the installer checks that the running TDBM is the build it just installed and stops with an error if the old one is still answering.
 
-To remove TDBM: `sudo bash install-tdbm-1.0.2.sh --uninstall` (keeps backups and history; add `--purge` to remove them too).
+To remove TDBM: `sudo bash install-tdbm-1.0.3.sh --uninstall` (keeps backups and history; add `--purge` to remove them too).
 
 ## What the installer changes
 

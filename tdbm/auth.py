@@ -2,10 +2,12 @@
 """TDBM's own admin accounts, used when the server has no Authentik.
 
 Passwords are stored as scrypt hashes in <data>/admins.json (mode 600). Sign-in failures are
-counted per user name and per address: 5 failures lock that name or address for 15 minutes.
+counted per user name and address, and per address: 5 failures lock that name for that address,
+20 failures lock the address, each for 15 minutes (so nobody can lock an admin out from elsewhere).
 """
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -17,6 +19,20 @@ NAME_RE = re.compile(r'^[A-Za-z0-9._@-]{2,64}$')
 MIN_PASSWORD = 10
 _N, _R, _P = 2 ** 14, 8, 1
 _lock = threading.Lock()
+
+
+def client_key(addr):
+    """Who a wrong try counts against: the IPv4 address, or the IPv6 /64 network (one home or phone
+    gets a whole /64, so counting single IPv6 addresses would be easy to dodge)."""
+    try:
+        ip = ipaddress.ip_address((addr or '').split('%')[0])
+    except ValueError:
+        return addr or '?'
+    if ip.version == 6 and ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    if ip.version == 6:
+        return str(ipaddress.ip_network('%s/64' % ip, strict=False))
+    return str(ip)
 
 
 def hash_password(pw):
@@ -99,17 +115,24 @@ class Admins:
     # ---------------- sign-in ----------------
 
     def _locked(self, key):
-        n, until = self._fails.get(key, (0, 0))
+        n, until, _ = self._fails.get(key, (0, 0, 0))
         return until > time.time()
 
     def _fail(self, key):
-        n, until = self._fails.get(key, (0, 0))
+        now = time.time()
+        if len(self._fails) > 20000:   # keep the table small
+            self._fails = {k: v for k, v in self._fails.items() if v[1] > now or v[2] > now - 900}
+        n, until, _ = self._fails.get(key, (0, 0, 0))
         n += 1
-        self._fails[key] = (0, time.time() + 900) if n >= 5 else (n, 0)
+        limit = 20 if key.startswith('a:') else 5
+        self._fails[key] = (0, now + 900, now) if n >= limit else (n, 0, now)
 
     def login(self, name, pw, addr):
         """Returns (ok, message)."""
-        keys = ('u:' + (name or '').lower(), 'a:' + (addr or ''))
+        # a name is locked only for the address that guessed wrong, so nobody can lock an admin out
+        # from elsewhere; an address that keeps guessing (any names) is locked too
+        a = client_key(addr)
+        keys = ('n:%s|%s' % ((name or '').lower(), a), 'a:' + a)
         if any(self._locked(k) for k in keys):
             return False, 'Too many failed sign-ins. Try again in 15 minutes.'
         rec = self._load().get(name or '')

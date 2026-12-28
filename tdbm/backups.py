@@ -161,6 +161,7 @@ class Backups:
         return {'id': bid, 'size': size}
 
     SUSPECT = [
+        (re.compile(r"^\s*DO\s+(\$|'|E'|LANGUAGE\b)", re.I | re.M), 'runs a block of code'),
         (re.compile(r'\bPROGRAM\b', re.I), 'runs a program on the database server'),
         (re.compile(r'\bLANGUAGE\s+(c|internal|plperlu|plpython\w*u|pltclu|plsh)\b', re.I), 'adds server code in an unsafe language'),
         (re.compile(r'\bALTER\s+SYSTEM\b', re.I), 'changes the PostgreSQL server settings'),
@@ -173,6 +174,12 @@ class Backups:
                     r'(?!\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|uuid-ossp)\b)', re.I), 'installs an unexpected extension'),
     ]
 
+    # everything pg_restore writes in the data part besides the rows themselves
+    DATA_LINE = re.compile(rb"^(--.*|SET [a-z_]+ = ('[^']*'|[\w-]+);|\\(un)?restrict \w+|"
+                           rb"SELECT pg_catalog\.set_config\('search_path', '[^']*', false\);|"
+                           rb"SELECT pg_catalog\.setval\('([^']|'')+', -?\d+, (true|false)\);)?$")
+    COPY_LINE = re.compile(rb'^COPY [\w."]+ \([^)]*\) FROM stdin;$')
+
     def screen(self, dump):
         """Problems found in an uploaded dump, before anything restores it (a dump is SQL that runs as the
         database user TAK Server uses, which is a superuser on a standard TAK Server)."""
@@ -184,20 +191,35 @@ class Backups:
         r = subprocess.run([tool, '--schema-only', '-f', '-', dump], capture_output=True, text=True, timeout=1800)
         if r.returncode != 0:
             return ['pg_restore cannot read its schema']
+        text = r.stdout
+        if '/18/' in tool or not re.search(r'/1[3-7]/', tool):       # 18 and newer can also hold planner statistics
+            r = subprocess.run([tool, '--statistics-only', '-f', '-', dump], capture_output=True, text=True, timeout=1800)
+            if r.returncode != 0:
+                return ['pg_restore cannot read its statistics']
+            text += r.stdout
         for rx, why in self.SUSPECT:
-            if rx.search(r.stdout) and why not in found:
+            if rx.search(text) and why not in found:
                 found.append(why)
-        # the data part: only the COPY lines that load each table matter
+        # the data part: the rows of each table, and between them only lines pg_dump itself writes
         p = subprocess.Popen([tool, '--data-only', '-f', '-', dump], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
+            rows = False
             for raw in p.stdout:
-                if raw.startswith(b'COPY ') and raw.rstrip().endswith(b';'):
-                    if not re.match(rb'^COPY [\w."]+ \([^)]*\) FROM stdin;$', raw.rstrip()):
+                line = raw.rstrip(b'\r\n')
+                if rows:
+                    if line == b'\\.':
+                        rows = False
+                    elif line == b'--':         # the next part's heading: these rows never ended
                         found.append('loads data in an unusual way')
                         break
-                elif raw.startswith(b'SELECT ') and re.search(rb'pg_catalog\.(setval|set_config)\(', raw) is None:
-                    found.append('runs SELECT statements while loading data')
+                elif self.COPY_LINE.match(line):
+                    rows = True
+                elif not self.DATA_LINE.match(line):
+                    found.append('runs other statements while loading data')
                     break
+            else:
+                if p.wait() != 0:
+                    found.append('has data that cannot be read')
         finally:
             p.kill()
             p.wait()

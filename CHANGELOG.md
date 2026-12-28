@@ -2,6 +2,17 @@
 
 TDBM versions. Newest first.
 
+## 1.0.3
+Update recommended for every server.
+
+- Backups, restores and test restores work with PostgreSQL 18, which TAK Server 5.8 uses. TDBM 1.0.2 refused them.
+- Security: the SQL tab could be tricked into changing the database, reading files on the database server or running programs there, even in read-only mode. It took an admin who was already signed in. PostgreSQL now gets one statement at a time, and the ways around the checks are closed.
+- Security: an uploaded backup is checked more strictly. A specially made file could hide commands from the check that ran when it was restored. Only upload backups you trust.
+- Security, own admin accounts: nobody can fill the server's memory through the sign-in page any more, or lock an admin out by guessing passwords from another address.
+- Security, own HTTPS port: a few very slow connections can't block the page for everyone any more.
+- Security, own admin accounts: signing out, changing a password or removing an admin ends those sessions at once. Restarting TDBM signs everyone out.
+- Security: the TAK Server stop/start helper never writes through a link left in its folder, and text from TAK devices can't run as a formula when an exported .csv file is opened in a spreadsheet.
+
 ## 1.0.2
 First release. (1.0.0 and 1.0.1 were test builds that were never published.)
 

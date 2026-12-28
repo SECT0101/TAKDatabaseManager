@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# TDBM (TAK Database Manager) 1.0.2 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
+# TDBM (TAK Database Manager) 1.0.3 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
 #
-#   sudo bash install-tdbm-1.0.2.sh              install or update
-#   sudo bash install-tdbm-1.0.2.sh --uninstall  remove (keeps backups, history and settings)
-#   sudo bash install-tdbm-1.0.2.sh --uninstall --purge   remove everything, backups too
+#   sudo bash install-tdbm-1.0.3.sh              install or update
+#   sudo bash install-tdbm-1.0.3.sh --uninstall  remove (keeps backups, history and settings)
+#   sudo bash install-tdbm-1.0.3.sh --uninstall --purge   remove everything, backups too
 #
 # It looks at the server and picks for itself:
 #   sign-in      Authentik (infra-TAK) when it is there, else TDBM's own admin accounts
@@ -23,7 +23,7 @@
 # database is only changed from TDBM's page, by an admin, in Maintenance Mode.
 set -euo pipefail
 
-VERSION="1.0.2"
+VERSION="1.0.3"
 BUILD="dev"
 APP_DIR=/opt/tdbm
 SNIPPET=/etc/caddy/snippets.d/61-tdbm.caddy
@@ -607,10 +607,11 @@ else
   else OUT=\$(timeout 300 docker "\$ACTION" takserver 2>&1); RC=\$?; fi
 fi
 logger -t tdbm-takctl "TDBM asked: \$ACTION takserver (exit \$RC)"
-TMP=\$(mktemp "\$DIR/.result.XXXXXX") || exit 1
-printf '%s %s\n%s\n' "\$ID" "\$RC" "\$(printf '%s' "\$OUT" | head -c 2000)" > "\$TMP"
+TMP=\$(mktemp -u "\$DIR/.result.XXXXXX") || exit 1
+set -C      # the file must be new: a link put there first is not written through
+printf '%s %s\n%s\n' "\$ID" "\$RC" "\$(printf '%s' "\$OUT" | head -c 2000)" > "\$TMP" || exit 1
 rm -f "\$DIR/result"
-mv -f "\$TMP" "\$DIR/result"
+mv -fT "\$TMP" "\$DIR/result"
 EOF
   chmod 750 "$CTL_BIN"
   cat > "$CTL_UNIT.service" <<EOF

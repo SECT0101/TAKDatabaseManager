@@ -128,21 +128,44 @@ def create_app():
 
     proxy_key = os.environ.get('TDBM_PROXY_KEY', '')
 
+    # Own sign-ins: the cookie holds only a random session id and TDBM keeps the list, so signing out, a password
+    # change or removing an admin ends a session at once (also in a copied cookie). The list lives in memory:
+    # restarting TDBM signs everyone out.
+    sessions, sessions_lock = {}, threading.Lock()
+    SESSION_HOURS = 12
+    PUBLIC_BODY_LIMIT = 64 * 1024
+
+    def _session_user():
+        sid = session.get('sid')
+        if not isinstance(sid, str):
+            return ''
+        with sessions_lock:
+            s = sessions.get(sid)
+            if s and time.time() - s['at'] < SESSION_HOURS * 3600 and s['user'] in admins.names():
+                return s['user']
+            sessions.pop(sid, None)
+        return ''
+
+    def _end_sessions(name, keep=None):
+        with sessions_lock:
+            for sid in [k for k, v in sessions.items() if v['user'] == name and k != keep]:
+                del sessions[sid]
+
     def user():
         if auth_mode == 'authentik':
             # only Caddy knows this key: a request that did not come through Caddy (and Authentik) gets nobody
-            if proxy_key and not secrets.compare_digest(request.headers.get('X-TDBM-Proxy-Key', ''), proxy_key):
-                return ''
+            if not proxy_key or not secrets.compare_digest(request.headers.get('X-TDBM-Proxy-Key', '').encode(), proxy_key.encode()):
+                return dev_user
             return request.headers.get('X-Authentik-Username') or dev_user
-        name = session.get('user')
-        if name and name in admins.names():
-            return name
-        return dev_user
+        return _session_user() or dev_user
 
     OPEN_PATHS = ('/healthz', '/login', '/api/login')
 
     @app.before_request
     def _guard():
+        # anyone not signed in may send at most 64 KB (the sign-in form needs a few hundred bytes); the full
+        # upload limit is given back below, after the sign-in check
+        request.max_content_length = PUBLIC_BODY_LIMIT
         if request.path in OPEN_PATHS or request.path.startswith('/static/'):
             if request.method not in ('GET', 'HEAD') and request.headers.get('X-TDBM') != '1':
                 return Response('Missing request header.', 403, mimetype='text/plain')
@@ -154,6 +177,7 @@ def create_app():
                             mimetype='text/plain')
         if request.method not in ('GET', 'HEAD') and request.headers.get('X-TDBM') != '1':
             return Response('Missing request header.', 403, mimetype='text/plain')
+        request.max_content_length = app.config['MAX_CONTENT_LENGTH']
         return None
 
     @app.after_request
@@ -245,19 +269,30 @@ def create_app():
         if auth_mode != 'local':
             abort(404)
         b = body()
-        ok, msg = admins.login((b.get('user') or '').strip(), b.get('password') or '', request.remote_addr)
+        name, password = b.get('user'), b.get('password')
+        name = name.strip()[:64] if isinstance(name, str) else ''
+        ok, msg = admins.login(name, password[:1024] if isinstance(password, str) else '', request.remote_addr)
         if not ok:
             time.sleep(0.5)
-            audit(b.get('user'), 'sign-in failed', {'from': request.remote_addr})
+            audit(name, 'sign-in failed', {'from': request.remote_addr})
             return jsonify({'errors': [msg]}), 401
+        sid = secrets.token_urlsafe(32)
+        with sessions_lock:
+            now = time.time()
+            for k in [k for k, v in sessions.items() if now - v['at'] >= SESSION_HOURS * 3600]:
+                del sessions[k]
+            sessions[sid] = {'user': name, 'at': now}
         session.clear()
         session.permanent = True
-        session['user'] = b['user'].strip()
-        audit(session['user'], 'signed in', {'from': request.remote_addr})
+        session['sid'] = sid
+        audit(name, 'signed in', {'from': request.remote_addr})
         return jsonify({'ok': True})
 
     @app.post('/api/logout')
     def logout():
+        sid = session.get('sid')
+        with sessions_lock:
+            sessions.pop(sid if isinstance(sid, str) else '', None)
         session.clear()
         return jsonify({'ok': True})
 
@@ -284,6 +319,7 @@ def create_app():
         b = body()
         admins.set_password(user(), b.get('password') or '')
         audit(user(), 'password changed')
+        _end_sessions(user(), keep=session.get('sid'))      # every other browser signed in with this account
         return jsonify({'ok': True})
 
     @app.delete('/api/admins/<name>')
@@ -296,6 +332,7 @@ def create_app():
         if not admins.remove(name):
             raise Refused('The last admin cannot be removed.')
         audit(user(), 'admin removed', {'name': name})
+        _end_sessions(name)
         return jsonify(admins.names())
 
     # ---------------- boot / status ----------------
@@ -1018,7 +1055,7 @@ def create_app():
         w = csv.writer(out)
         w.writerow(['uid', 'callsign', 'cot_type', 'servertime', 'time', 'lat', 'lon', 'hae'])
         for r in rows:
-            w.writerow([r['uid'], r['callsign'] or '', r['cot_type'], r['servertime'], r['time'], r['lat'], r['lon'], r['hae']])
+            w.writerow([_cell(r['uid']), _cell(r['callsign'] or ''), _cell(r['cot_type']), r['servertime'], r['time'], r['lat'], r['lon'], r['hae']])
         return Response(out.getvalue(), mimetype='text/csv', headers={'Content-Disposition': 'attachment; filename="cot-%s.csv"' % stamp})
 
     # ---------------- maintenance ----------------
@@ -1134,7 +1171,7 @@ def create_app():
         w = csv.writer(out)
         w.writerow(['time', 'user', 'action', 'change', 'detail'])
         for r in store.audit_lines(100000):
-            w.writerow([r['time'], r['user'], r['action'], r.get('change', ''), json.dumps(r.get('detail') or {}, default=str)])
+            w.writerow([r['time'], _cell(r['user']), r['action'], r.get('change', ''), json.dumps(r.get('detail') or {}, default=str)])
         return Response(out.getvalue(), mimetype='text/csv', headers={'Content-Disposition': 'attachment; filename="tdbm-audit.csv"'})
 
     return app
@@ -1153,6 +1190,12 @@ class _Json(DefaultJSONProvider):
         if isinstance(o, (bytes, memoryview)):
             return '<%d bytes>' % len(bytes(o))
         return DefaultJSONProvider.default(o)
+
+
+def _cell(v):
+    """Text for a .csv cell. Callsigns come from any TAK user's device, and a spreadsheet runs text that starts like a
+    formula, so that gets a ' in front."""
+    return "'" + v if isinstance(v, str) and v[:1] in ('=', '+', '-', '@', '\t', '\r') else v
 
 
 def _h(n):
