@@ -2,6 +2,9 @@
 
 TDBM versions. Newest first.
 
+## 1.0.3 infra-TAK Marketplace edition
+An additional edition, with the same app: TDBM in infra-TAK's Marketplace, with Deploy, Update and Remove in the infra-TAK console and Authentik as the only sign-in. Made for infra-TAK 10.5.1-alpha.
+
 ## 1.0.3
 Update recommended for every server.
 

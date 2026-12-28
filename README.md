@@ -71,6 +71,20 @@ At the end the installer checks that the running TDBM is the build it just insta
 
 To remove TDBM: `sudo bash install-tdbm-1.0.3.sh --uninstall` (keeps backups and history; add `--purge` to remove them too).
 
+## infra-TAK Marketplace edition
+
+This is a separate edition for infra-TAK 10.5.1-alpha. TDBM gets a card in infra-TAK's Marketplace and a page in its console, with Deploy, Start, Restart, Stop, Update and Remove. The page is at `https://db.<your domain>`, and Authentik is the only sign-in.
+
+1. Download `TDBM-1.0.3-infra-TAK.zip` from the latest release and copy it to the infra-TAK server.
+2. Unzip it and run the installer. It checks the server, shows what it will do and asks once:
+   ```
+   unzip -o TDBM-1.0.3-infra-TAK.zip
+   sudo bash install-tdbm-infratak-1.0.3.sh
+   ```
+3. In infra-TAK, open **Marketplace**, then **TAK Database Manager**, and press **Deploy**.
+
+If TDBM is already on the server from the installer above, this one copies its data over and puts the old install aside, with nothing deleted. An infra-TAK update takes the Marketplace card out again, so run the installer again after one. More is in [deploy/infra-tak](deploy/infra-tak/README.md).
+
 ## What the installer changes
 
 - `/opt/tdbm/`: the app, backups, history and settings. The database server's data folder is mounted read-only, only to measure free space
@@ -93,7 +107,10 @@ To remove TDBM: `sudo bash install-tdbm-1.0.3.sh --uninstall` (keeps backups and
 ```
 installer/
 ├── install-head.sh    # the installer (Docker, Caddy, Authentik, TAK Server helper)
-└── build.sh           # packs the app into dist/install-tdbm-<version>.sh
+├── build.sh           # packs the app into dist/install-tdbm-<version>.sh
+├── install-infratak-head.sh, infratak_hooks.py   # the infra-TAK Marketplace edition's installer
+└── build-infratak.sh  # packs that one
+deploy/infra-tak/      # the infra-TAK Marketplace edition: module, page and logo
 tdbm/                  # the app (Python, Flask)
 ├── web.py             # pages and API
 ├── db.py, backups.py  # database access, undo copies; backup, test restore, restore
@@ -108,6 +125,7 @@ tdbm/                  # the app (Python, Flask)
 Dockerfile, docker-compose.yml, requirements.txt
 docs/
 ├── README.TXT         # the user guide (also in the release zip)
+├── README-infra-TAK.TXT    # the same for the infra-TAK Marketplace edition
 ├── licenses/          # DejaVu font license
 ├── screenshots/       # demo-data screenshots
 ├── logo.png           # the TDBM logo
@@ -124,7 +142,7 @@ The app is Python (Flask) in a Docker image. To build the installer with the app
 bash installer/build.sh
 ```
 
-This writes `dist/install-tdbm-<version>.sh`.
+This writes `dist/install-tdbm-<version>.sh`. `bash installer/build-infratak.sh` does the same for the infra-TAK Marketplace edition.
 
 ## Credits
 

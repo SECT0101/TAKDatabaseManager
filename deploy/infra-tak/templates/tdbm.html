@@ -1,0 +1,268 @@
+{% extends 'base.html' %}
+{% block title %}TAK Database Manager — infra-TAK{% endblock %}
+{% block page_css %}<style>
+*{box-sizing:border-box;margin:0;padding:0}
+.main{flex:1;padding:32px;overflow-y:auto;min-height:100vh}
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:22px 24px;margin-bottom:20px}
+.card-title{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);margin-bottom:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:9px 18px;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;cursor:pointer;border:none;transition:all .2s;text-transform:none;letter-spacing:normal}
+.btn-primary{background:linear-gradient(135deg,#1e40af,#0e7490);color:#fff}.btn-primary:hover{opacity:.9}.btn-primary:disabled{opacity:.4;cursor:not-allowed}
+.btn-danger{background:rgba(239,68,68,.1);color:var(--red);border:1px solid rgba(239,68,68,.2)}.btn-danger:hover{background:rgba(239,68,68,.2)}
+.btn-secondary{background:var(--border);color:var(--text-secondary);border:1px solid var(--border)}.btn-secondary:hover{background:#253040}
+.mono{font-family:'JetBrains Mono',monospace}
+.text{font-size:13px;color:var(--text-secondary);line-height:1.7}
+.log-box{background:#050810;border:1px solid var(--border);border-radius:8px;padding:14px;height:300px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:1.6;color:#94a3b8;white-space:pre-wrap}
+.url-box{background:#050810;border:1px solid var(--border);border-radius:8px;padding:12px 14px;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--cyan);word-break:break-all;line-height:1.6}
+.url-box a{color:var(--cyan)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.banner{background:rgba(6,182,212,.08);border:1px solid rgba(6,182,212,.3);border-radius:10px;padding:12px 18px;margin-bottom:16px;display:flex;align-items:center;gap:14px}
+.progress-bar-outer{width:100%;height:4px;background:rgba(59,130,246,0.1);border-radius:2px;margin-top:8px;overflow:hidden}
+.progress-bar-inner{height:100%;width:0;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--cyan));transition:width 0.3s}
+.btn-hot{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan)}
+.upload-area{border:2px dashed var(--border);border-radius:12px;padding:24px;text-align:center;cursor:pointer;transition:all 0.3s;background:rgba(15,23,42,0.3);margin-bottom:14px}
+.upload-area:hover,.upload-area.dragover{border-color:var(--accent);background:var(--accent-glow)}
+</style>{% endblock %}
+{% block content %}<div class="main">
+
+<div style="display:flex;align-items:center;gap:16px;margin-bottom:28px;padding-bottom:20px;border-bottom:1px solid var(--border)">
+  <img src="/static/logos/tdbm-logo.png" alt="" style="height:56px;width:56px;object-fit:contain">
+  <div>
+    <div class="mono" style="font-size:20px;font-weight:700;color:var(--text-primary);letter-spacing:.04em">TAK DATABASE MANAGER</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Back up, restore, clean up and fix TAK Server's database</div>
+  </div>
+</div>
+
+{% if not mod.get('installed') %}
+<div class="card">
+  <div class="card-title">Deploy</div>
+  <p class="text" style="margin-bottom:10px">This backs up, restores, cleans up and fixes TAK Server's database. It runs as one Docker
+  container, and its page is at {{ mod_url or 'db.' ~ fqdn }}, behind Authentik.</p>
+  <p class="text" style="margin-bottom:16px">It opens no new ports. The page asks only for your Authentik admin sign-in. Restoring and
+  cleaning up change TAK Server's live data, so make a backup first.</p>
+  <label class="text" style="display:flex;gap:10px;align-items:flex-start;margin-bottom:16px;cursor:pointer">
+    <input type="checkbox" id="takControl" checked style="margin-top:5px">
+    <span>Let it stop and start TAK Server. A restore stops TAK Server and starts it again when it is done. Without
+    this you stop and start TAK Server yourself on its page here.</span>
+  </label>
+  <button class="btn btn-primary" id="deployBtn" onclick="startDeploy()" {% if deploying %}disabled{% endif %}>Deploy</button>
+</div>
+<div class="card" id="logCard" style="{% if not deploying %}display:none{% endif %}">
+  <div class="card-title">Log</div>
+  <div class="log-box" id="logBox"></div>
+</div>
+{% else %}
+<div class="card" id="updateCard" style="display:none">
+  <div class="card-title">Update Log</div>
+  <div class="log-box" id="updateLogBox"></div>
+  <p class="text" id="updateResult" style="margin-top:10px;font-size:12px"></p>
+</div>
+<div style="margin-bottom:16px">{% from '_module_result.html' import last_update_result %}{{ last_update_result('tdbm') }}</div>
+
+<div class="card">
+  <div class="card-title">Status</div>
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+    <span class="dot" style="background:{% if mod.get('running') %}var(--green){% else %}var(--red){% endif %}"></span>
+    <span style="font-weight:600">{{ 'Running' if mod.get('running') else 'Stopped' }}</span>
+  </div>
+  <p class="text">Version: <span class="mono">{{ mod_vinfo.get('version') or 'unknown' }}</span>{% if mod_vinfo.get('commit') and mod_vinfo.get('version') != mod_vinfo.get('commit') %} (commit <span class="mono">{{ mod_vinfo.get('commit') }}</span>){% endif %}{% if mod_vinfo.get('uploaded') %}, from the update file <span class="mono">{{ mod_vinfo.uploaded.file }}</span>{% endif %}
+    &middot; {{ mod_vinfo.get('channel') or 'release' }} channel</p>
+  <p class="text" id="latestLine"></p>
+  {% if mod_vinfo.get('unfinished_update') %}<p class="text" style="color:var(--yellow)">{% if mod_vinfo.get('uploaded') %}The update from {{ mod_vinfo.uploaded.file }} didn't finish. Upload it again under Manual Update to finish it.{% else %}The last update didn't finish. Press Update to run it again.{% endif %}</p>{% endif %}
+  <p class="text mono" id="mStatus" style="font-size:12px;margin-top:6px"></p>
+  <div class="row">
+    <button class="btn btn-secondary" onclick="ctl('start')">Start</button>
+    <button class="btn btn-secondary" onclick="ctl('restart')">Restart</button>
+    <button class="btn btn-secondary" onclick="ctl('stop')">Stop</button>
+    <button class="btn btn-secondary" id="updateBtn" onclick="startUpdate()">&#11014; Update</button>
+    <button class="btn btn-secondary" id="checkBtn" onclick="checkNow()" title="Ask GitHub again now for the newest release">&#128260; Check</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Page</div>
+  {% if mod_url %}<div class="url-box"><a href="{{ mod_url }}/" target="_blank" rel="noopener">{{ mod_url }}/</a></div>{% endif %}
+  <p class="text" style="margin-top:12px">It opens with your Authentik admin sign-in, like the other apps here. Start on its Backups tab: press
+  Back up now, and turn on scheduled backups.</p>
+</div>
+
+<div class="card">
+  <div class="card-title">Manual Update</div>
+  <p class="text" style="margin-bottom:14px">To install a version by hand, upload its update file here. That is the
+  file ending in .tar.gz, such as the Source code (tar.gz) file on a release's GitHub page. Rebuilding the container
+  takes a few minutes. Its data (backups, history, audit log and settings) is kept.</p>
+  <div class="upload-area" id="uploadArea" onclick="document.getElementById('uploadInput').click()" ondrop="uploadDrop(event)" ondragover="event.preventDefault();this.classList.add('dragover')" ondragleave="event.preventDefault();this.classList.remove('dragover')">
+    <input type="file" id="uploadInput" accept=".gz" style="display:none" onchange="uploadPick(this.files[0])">
+    <div id="uploadText" style="color:var(--text-dim);font-size:13px">Click to choose the update file (.tar.gz), or drop it here</div>
+    <div id="uploadName" class="mono" style="display:none;font-size:13px;color:var(--cyan);margin-top:8px"></div>
+    <div class="progress-bar-outer" id="uploadBarOuter" style="display:none"><div class="progress-bar-inner" id="uploadBar"></div></div>
+  </div>
+  <div class="row" style="margin-top:0">
+    <button class="btn btn-primary" id="uploadBtn" onclick="startUpload()" disabled>Upload and update</button>
+    <span class="text" id="uploadMsg" style="font-size:12px"></span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">Container Logs</div>
+  <div style="margin-bottom:10px"><button class="btn btn-secondary" style="font-size:11px" onclick="showLogs()">Refresh</button></div>
+  <div class="log-box" id="logsBox">Loading&hellip;</div>
+</div>
+
+<div class="card">
+  <div class="card-title">Remove</div>
+  <p class="text" style="margin-bottom:14px">This stops and removes the container. Its data (backups, history, audit log and settings)
+  is kept, so a new Deploy picks up where this one left off.</p>
+  <button class="btn btn-danger" onclick="doUninstall()">Remove TAK Database Manager</button>
+</div>
+{% endif %}
+
+<script>
+const J = {'Content-Type':'application/json'};
+async function startDeploy(){
+  const btn = document.getElementById('deployBtn');
+  btn.disabled = true; btn.textContent = 'Deploying…';
+  document.getElementById('logCard').style.display = 'block';
+  const r = await (await fetch('/api/tdbm/deploy', {method:'POST', headers:J, body:JSON.stringify({tak_control: document.getElementById('takControl').checked})})).json().catch(()=>({}));
+  const box = document.getElementById('logBox');
+  if(r && r.error){ box.textContent = r.error; btn.disabled = false; btn.textContent = 'Deploy'; return; }
+  const t = setInterval(async () => {
+    const d = await (await fetch('/api/tdbm/log')).json().catch(()=>({}));
+    box.textContent = (d.entries||[]).join('\n');
+    box.scrollTop = box.scrollHeight;
+    if(d.complete || d.error){ clearInterval(t); if(d.complete) setTimeout(()=>location.reload(), 1200); else btn.textContent = 'Deploy failed. See the log.'; }
+  }, 1000);
+}
+function showUpdate(d){
+  const card = document.getElementById('updateCard');
+  if(!card) return;
+  card.style.display = '';
+  const box = document.getElementById('updateLogBox');
+  box.textContent = (d.log||[]).join('\n');
+  box.scrollTop = box.scrollHeight;
+  const res = document.getElementById('updateResult');
+  const when = d.finished ? ' (' + new Date(d.finished*1000).toLocaleString() + ')' : '';
+  if(d.running){ res.style.color = 'var(--text-dim)'; res.textContent = 'Updating\u2026 It is safe to leave this page and come back.'; }
+  else if(d.complete){ res.style.color = 'var(--green)'; res.textContent = '\u2713 The update finished' + when + '.'; }
+  else if(d.error){ res.style.color = 'var(--red)'; res.textContent = '\u2717 The update failed' + when + '. The log above says why.'; }
+}
+async function pollUpdate(){
+  const d = await (await fetch('/api/tdbm/update-status')).json().catch(()=>null);
+  if(!d){ setTimeout(pollUpdate, 3000); return; }
+  if((d.log||[]).length || d.running) showUpdate(d);
+  if(d.running){ busy(true); setTimeout(pollUpdate, 2000); return; }
+  if(d.complete && updateStarted) setTimeout(()=>location.reload(), 2000);
+  if(d.error) busy(false);
+}
+function busy(on){
+  for(const id of ['updateBtn', 'checkBtn']){ const b = document.getElementById(id); if(b) b.disabled = on; }
+  const up = document.getElementById('uploadBtn'); if(up) up.disabled = on || !uploadFile;
+}
+function renderLatest(d){
+  const el = document.getElementById('latestLine'), btn = document.getElementById('updateBtn');
+  if(!el || !btn) return;
+  el.textContent = '';
+  const add = (t, cls) => { const s = document.createElement('span'); if(cls) s.className = cls; s.textContent = t; el.appendChild(s); return s; };
+  if(d.latest){
+    add('Newest release on GitHub: '); add(d.latest, 'mono'); add(' (commit '); add(d.latest_commit || '?', 'mono'); add(')');
+    if(d.update_available) add(' \u00b7 ready to install.').style.color = 'var(--cyan)';
+    else if(d.ahead) add(' \u00b7 this server runs a newer version.');
+    else add(' \u00b7 nothing newer to install.');
+  } else {
+    add('Newest release on GitHub: couldn\'t check, because ' + (d.check_problem || 'GitHub didn\'t answer') + '.');
+  }
+  if(d.checked_at) add(' Checked ' + new Date(d.checked_at*1000).toLocaleString() + '.').style.color = 'var(--text-dim)';
+  btn.classList.toggle('btn-hot', !!d.update_available);
+  btn.textContent = '\u2B06 Update';
+  if(d.update_available){ const dot = document.createElement('span'); dot.style.color = 'var(--cyan)'; dot.textContent = ' \u25CF'; btn.appendChild(dot); }
+  btn.title = d.update_available ? 'Update available: ' + d.latest
+    : 'Update asks GitHub for the newest release, installs it, and rebuilds the container. It never installs an older version.';
+}
+async function checkNow(){
+  const btn = document.getElementById('checkBtn');
+  btn.disabled = true; btn.textContent = 'Checking\u2026';
+  const d = await (await fetch('/api/tdbm/version?fresh=1')).json().catch(()=>null);
+  btn.disabled = false; btn.textContent = '\uD83D\uDD04 Check';
+  if(d) renderLatest(d); else { const el = document.getElementById('latestLine'); if(el) el.textContent = 'The check didn\'t reach the console.'; }
+}
+let updateStarted = false;
+async function startUpdate(){
+  busy(true);
+  const r = await (await fetch('/api/tdbm/update', {method:'POST', headers:J, body:'{}'})).json().catch(()=>({}));
+  if(!r.started){ showUpdate({log: [r.error || 'The update didn\'t start.'], error: true}); busy(false); return; }
+  updateStarted = true;
+  pollUpdate();
+  document.getElementById('updateCard').scrollIntoView({behavior:'smooth'});
+}
+let uploadFile = null;
+function uploadPick(f){
+  const msg = document.getElementById('uploadMsg');
+  msg.textContent = '';
+  if(!f) return;
+  if(!/\.tar\.gz$/i.test(f.name)){ uploadFile = null; msg.style.color = 'var(--red)'; msg.textContent = 'Choose the update file, the one ending in .tar.gz.'; document.getElementById('uploadBtn').disabled = true; return; }
+  uploadFile = f;
+  const n = document.getElementById('uploadName');
+  n.style.display = 'block'; n.textContent = f.name + ' (' + (f.size/1048576).toFixed(1) + ' MB)';
+  document.getElementById('uploadBtn').disabled = false;
+}
+function uploadDrop(e){
+  e.preventDefault(); e.currentTarget.classList.remove('dragover');
+  if(e.dataTransfer.files.length) uploadPick(e.dataTransfer.files[0]);
+}
+function startUpload(){
+  if(!uploadFile) return;
+  const msg = document.getElementById('uploadMsg'), bar = document.getElementById('uploadBar');
+  busy(true);
+  document.getElementById('uploadBarOuter').style.display = 'block';
+  msg.style.color = 'var(--text-dim)'; msg.textContent = 'Uploading\u2026 0%';
+  const fd = new FormData(); fd.append('file', uploadFile);
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/tdbm/upload', true);
+  xhr.setRequestHeader('X-Module-Upload', '1');
+  xhr.upload.onprogress = e => { if(e.lengthComputable){ const p = Math.round(e.loaded/e.total*100); bar.style.width = p + '%'; msg.textContent = 'Uploading\u2026 ' + p + '%'; } };
+  xhr.onload = () => {
+    let d = {}; try { d = JSON.parse(xhr.responseText); } catch(e) {}
+    if(d.started){ msg.textContent = 'Uploaded. The update is running (see the Update Log).'; updateStarted = true; pollUpdate(); document.getElementById('updateCard').scrollIntoView({behavior:'smooth'}); return; }
+    msg.style.color = 'var(--red)'; msg.textContent = d.error || ('The upload didn\'t work (HTTP ' + xhr.status + ').');
+    busy(false);
+  };
+  xhr.onerror = () => { msg.style.color = 'var(--red)'; msg.textContent = 'The upload didn\'t reach the server.'; busy(false); };
+  xhr.send(fd);
+}
+async function ctl(a){
+  const d = await (await fetch('/api/tdbm/control', {method:'POST', headers:J, body:JSON.stringify({action:a})})).json().catch(()=>({}));
+  if(!d.success) alert(d.output || d.error || 'That didn\'t work.');
+  setTimeout(()=>location.reload(), 1500);
+}
+async function showLogs(){
+  const box = document.getElementById('logsBox');
+  box.style.display = 'block'; box.textContent = 'Reading…';
+  const d = await (await fetch('/api/tdbm/logs')).json().catch(()=>({}));
+  box.textContent = (d.lines||[]).join('\n') || 'No log lines yet.';
+  box.scrollTop = box.scrollHeight;
+}
+async function showStatus(){
+  const el = document.getElementById('mStatus');
+  if(!el) return;
+  const d = await (await fetch('/api/tdbm/status')).json().catch(()=>({}));
+  const words = st => {
+    const [state, health] = String(st || '').trim().split(/\s+/);
+    if(!state) return 'not found';
+    const say = {exited: 'stopped', created: 'not started'}[state] || state;
+    return say + ({healthy: ' and healthy', unhealthy: ' but not healthy', starting: ', still starting up'}[health] || '');
+  };
+  el.textContent = 'Container: ' + words(d.container);
+}
+async function doUninstall(){
+  if(!confirm('Remove TAK Database Manager?\n\nThe container is removed. Its data (backups, history, audit log and settings) is kept for a later deploy.')) return;
+  const pw = prompt('Confirm with your infra-TAK admin password:');
+  if(!pw) return;
+  const d = await (await fetch('/api/tdbm/uninstall', {method:'POST', headers:J, body:JSON.stringify({password: pw})})).json().catch(()=>({}));
+  if(d && d.error){ alert(d.error); return; }
+  setTimeout(()=>location.reload(), 1500);
+}
+showStatus();
+renderLatest({{ (mod_vinfo or {})|tojson }});
+if(document.getElementById('updateCard')){ pollUpdate(); showLogs(); }
+</script>
+</div>{% endblock %}
