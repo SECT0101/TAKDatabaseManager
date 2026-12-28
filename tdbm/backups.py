@@ -170,16 +170,19 @@ class Backups:
         (re.compile(r'\bCREATE\s+EVENT\s+TRIGGER\b', re.I), 'adds an event trigger'),
         (re.compile(r"\bCOPY\b[^;]*\b(TO|FROM)\s+(E?'|\$)", re.I), 'reads or writes files on the database server'),
         (re.compile(r'\bSECURITY\s+DEFINER\b', re.I), 'adds a function that runs with its owner\'s rights'),
-        (re.compile(r'\b(pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink\w*|pg_execute_server_program)\b', re.I),
+        (re.compile(r'\b(pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|pg_ls_\w+|pg_file_\w+|lo_import|lo_export|lo_put|lo_from_bytea|'
+                    r'dblink\w*|pg_execute_server_program)\b', re.I),
          'reads or writes server files or other servers'),
+        (re.compile(r'\b((query|cursor|database|schema)_to_xml\w*|ts_stat)\b', re.I), 'runs SQL that is written as text'),
         (re.compile(r'\bCREATE\s+EXTENSION\b(?!\s+IF\s+NOT\s+EXISTS\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|"uuid-ossp")(?!\w))'
                     r'(?!\s+(postgis\w*|plpgsql|fuzzystrmatch|pgcrypto|"uuid-ossp")(?!\w))', re.I), 'installs an unexpected extension'),
     ]
 
     # The only settings pg_dump puts in a dump. standard_conforming_strings can only be on: off changes how text is read.
-    SETTING = (r"SET (?:(?:statement_timeout|lock_timeout|idle_in_transaction_session_timeout|transaction_timeout|client_encoding|"
+    SETTING = (r"SET (?:(?:statement_timeout|lock_timeout|idle_in_transaction_session_timeout|transaction_timeout|"
                r"check_function_bodies|xmloption|client_min_messages|row_security|default_tablespace|default_table_access_method|"
-               r"default_with_oids|escape_string_warning) = (?:'[^']*'|[\w-]+)|standard_conforming_strings = '?on'?)")
+               r"default_with_oids|escape_string_warning) = (?:'[^']*'|[\w-]+)|standard_conforming_strings = '?on'?|"
+               r"client_encoding = '(?:UTF8|SQL_ASCII|LATIN\d+|WIN125\d|ISO_8859_\d+)')")    # others can hide a backslash inside a letter
     # everything pg_restore writes in the data part besides the rows themselves
     DATA_LINE = re.compile((r"^(--.*|" + SETTING + r";|\\(un)?restrict \w+|"
                             r"SELECT pg_catalog\.set_config\('search_path', '[^']*', false\);|"
@@ -202,29 +205,35 @@ class Backups:
         """The statements of a dump's SQL as PostgreSQL would split it, without comments: pairs of (every text emptied
         and spaces single, as written). None when a quote or a comment isn't closed or a text hides what it says."""
         text = re.sub(r'^\\(un)?restrict \w+$', '', text, flags=re.M)      # lines for psql that pg_restore adds itself
-        kept, out = [], []
+        kept, out, odd = [], [], []
 
         def keep(m):
             if m.group('comment'):
                 return ' '
+            if m.group(0)[0] in 'eE' and re.search(r'\\[^\\]', m.group(0).replace('\\\\', '')):
+                odd.append(1)               # pg_dump only ever writes \\ there; \x5f and the like can spell a hidden name
             kept.append(m.group(0))
             return '\0%d\0' % (len(kept) - 1)
 
         if '\0' in text:
             return None
         for part in LEX.sub(keep, text).split(';'):
-            if re.search(r"""/\*|\*/|['"]|\$\w*\$|\bU&""", part, re.I):
+            # pg_dump puts every name with letters past ASCII in quotes
+            if re.search(r"""/\*|\*/|['"]|\$\w*\$|\bU&|\d[eE]\0|[^\0-\x7e]""", part, re.I):
                 return None
             bare = re.sub('\0(\\d+)\0', lambda m: kept[int(m.group(1))] if kept[int(m.group(1))][0] == '"' else "''", part)
             bare = re.sub(r'\s+', ' ', bare).strip()
             if bare:
                 out.append((bare, re.sub('\0(\\d+)\0', lambda m: kept[int(m.group(1))], part).strip()))
-        return out
+        return None if odd else out
 
     def suspect(self, bare, full):
         """What is wrong with one statement of a dump's schema part, or None."""
         if not self.SCHEMA_STATEMENT.match(bare) or bare[:4].upper() == 'SET ' and not re.fullmatch(self.SETTING, full):
             return 'runs a statement that does not belong in a backup (%s)' % ' '.join(bare.split(' ')[:3])[:60]
+        if re.match(r'SELECT pg_catalog\.set_config\b', bare, re.I) and not re.fullmatch(
+                r"SELECT pg_catalog\.set_config\('search_path', '[^']*', false\)", full):
+            return 'changes a database setting'
         if re.match(r'(COMMENT ON|GRANT|REVOKE|SELECT)\b', bare, re.I):      # only words, nothing that runs
             return None
         if re.match(r'CREATE (OR REPLACE )?(FUNCTION|PROCEDURE)\b', bare, re.I):
@@ -233,7 +242,8 @@ class Backups:
                 return 'adds server code in an unsafe language'
             if re.search(r"\bAS\s+E'", full, re.I):         # pg_dump never writes a function's code that way
                 return 'adds a function with its code written in an unusual way'
-        return next((why for rx, why in self.SUSPECT if rx.search(full)), None)
+        plain = re.sub(r'/\*.*?\*/|--[^\n\r]*', ' ', full, flags=re.S)           # comments inside a function's code
+        return next((why for rx, why in self.SUSPECT if rx.search(full) or rx.search(plain)), None)
 
     def screen(self, dump):
         """Problems found in an uploaded dump, before anything restores it (a dump is SQL that runs as the

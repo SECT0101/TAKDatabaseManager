@@ -2,6 +2,11 @@
 
 TDBM versions. Newest first.
 
+## 1.0.5
+Update recommended for every server where backups are uploaded.
+
+- Security: a specially made backup file could still hide a command from the check of uploaded backups, and it ran when the backup was restored. It took a signed-in admin to upload and restore such a file. The check now reads a backup the way PostgreSQL does, and refuses anything that could be read two ways. Backups made by TDBM or pg_dump still pass. Only upload backups you trust: code inside a database function can't be fully checked.
+
 ## 1.0.4
 Update recommended for every server.
 

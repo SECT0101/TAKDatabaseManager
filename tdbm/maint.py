@@ -268,9 +268,11 @@ DANGER = re.compile(r'\b(query_to_xml\w*|cursor_to_xml\w*|query_to_json|database
 WRITE_TARGET = re.compile(r'\b(?:UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"[^"]+"|\w+)(?:\s*\.\s*(?:"[^"]+"|\w+))?)', re.I)
 # What PostgreSQL reads as one piece: quoted text of every kind, quoted names and comments. They are found in one pass, in
 # the order they come, so a quote inside one of them never hides what follows it.
-# A string that goes on after a line break is one string to PostgreSQL, and E'' rules hold for all of it.
-LEX = re.compile(r"""(?P<name>"(?:[^"]|"")*")|(?P<comment>--[^\n\r]*|/\*.*?\*/)|(?<![\w$])\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$|"""
-                 r"""(?<!\w)[eE]'(?:[^'\\]|''|\\.)*'(?:(?:[ \t\f\v]|--[^\n\r]*)*[\n\r](?:\s|--[^\n\r]*[\n\r])*'(?:[^'\\]|''|\\.)*')*|"""
+# Written as PostgreSQL reads it: a letter, digit, $ or any character past ASCII before a quote is part of a name, only
+# these six characters are spaces, and a string that goes on after a line break is one string (E'' rules hold for all of it).
+LEX = re.compile(r"""(?P<name>"(?:[^"]|"")*")|(?P<comment>--[^\n\r]*|/\*.*?\*/)|"""
+                 r"""(?<![A-Za-z0-9_$\x80-\U0010ffff])\$(?P<tag>(?:[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*)?)\$.*?\$(?P=tag)\$|"""
+                 r"""(?<![A-Za-z0-9_$\x80-\U0010ffff])[eE]'(?:[^'\\]|''|\\.)*'(?:(?:[ \t\f\v]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'(?:[^'\\]|''|\\.)*')*|"""
                  r"""'(?:[^']|'')*'""", re.S)
 WRITE = re.compile(r'^\s*(WITH\b.*\b(UPDATE|DELETE|INSERT)\b|UPDATE|DELETE|INSERT)\b', re.I | re.S)
 
@@ -331,7 +333,7 @@ class Console:
         stripped = LEX.sub(lambda m: '""' if m.group('name') else m.group(0), named)
         if re.search(r'\bU&["\']', t, re.I):
             raise DbError('Names and text written as U&"..." are not allowed in the console.')
-        if re.search(r"/\*|\*/|\$\w*\$", stripped) or stripped.replace("''", '').count("'") or stripped.replace('""', '').count('"'):
+        if re.search(r"/\*|\*/|\$\w*\$|\d[eE]''", stripped) or stripped.replace("''", '').count("'") or stripped.replace('""', '').count('"'):
             raise DbError('A quote or a comment in that query is not closed.')
         if ';' in stripped:
             raise DbError('One statement at a time.')
