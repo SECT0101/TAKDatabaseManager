@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# TDBM (TAK Database Manager) 1.0.6 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
+# TDBM (TAK Database Manager) 1.0.7 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
 #
-#   sudo bash install-tdbm-1.0.6.sh              install or update
-#   sudo bash install-tdbm-1.0.6.sh --uninstall  remove (keeps backups, history and settings)
-#   sudo bash install-tdbm-1.0.6.sh --uninstall --purge   remove everything, backups too
+#   sudo bash install-tdbm-1.0.7.sh              install or update
+#   sudo bash install-tdbm-1.0.7.sh --uninstall  remove (keeps backups, history and settings)
+#   sudo bash install-tdbm-1.0.7.sh --uninstall --purge   remove everything, backups too
 #
 # It looks at the server and picks for itself:
 #   sign-in      Authentik (infra-TAK) when it is there, else TDBM's own admin accounts
@@ -23,7 +23,7 @@
 # database is only changed from TDBM's page, by an admin, in Maintenance Mode.
 set -euo pipefail
 
-VERSION="1.0.6"
+VERSION="1.0.7"
 BUILD="dev"
 APP_DIR=/opt/tdbm
 SNIPPET=/etc/caddy/snippets.d/61-tdbm.caddy
@@ -589,8 +589,10 @@ if [ "$CTL" = 1 ]; then
 # The container can write in this folder, so nothing in it is trusted: no links are followed, the
 # request is read only after checking it is a small plain file, and the answer goes to a new file.
 umask 077
-DIR=$APP_DIR/data/ctl
-REQ=\$DIR/request
+# The folder itself could be swapped for a link too, so it is entered first, and only used if it is the real one.
+cd -P $APP_DIR/data/ctl 2>/dev/null || exit 0
+[ "\$(/bin/pwd -P)" = "\$(realpath $APP_DIR/data)/ctl" ] || exit 0
+REQ=./request
 [ -e "\$REQ" ] || [ -L "\$REQ" ] || exit 0
 if [ -L "\$REQ" ] || [ ! -f "\$REQ" ] || [ "\$(stat -c %s "\$REQ")" -gt 200 ]; then rm -f "\$REQ"; exit 0; fi
 LINE=\$(head -c 200 "\$REQ" | head -n 1)
@@ -607,11 +609,11 @@ else
   else OUT=\$(timeout 300 docker "\$ACTION" takserver 2>&1); RC=\$?; fi
 fi
 logger -t tdbm-takctl "TDBM asked: \$ACTION takserver (exit \$RC)"
-TMP=\$(mktemp -u "\$DIR/.result.XXXXXX") || exit 1
+TMP=\$(mktemp -u ./.result.XXXXXX) || exit 1
 set -C      # the file must be new: a link put there first is not written through
 printf '%s %s\n%s\n' "\$ID" "\$RC" "\$(printf '%s' "\$OUT" | head -c 2000)" > "\$TMP" || exit 1
-rm -f "\$DIR/result"
-mv -fT "\$TMP" "\$DIR/result"
+rm -f ./result
+mv -fT "\$TMP" ./result
 EOF
   chmod 750 "$CTL_BIN"
   cat > "$CTL_UNIT.service" <<EOF

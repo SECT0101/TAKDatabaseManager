@@ -5,7 +5,7 @@ FROM ${BASE}
 
 LABEL org.opencontainers.image.title="TDBM" \
       org.opencontainers.image.description="TAK Database Manager: backups, cleanup and maintenance for a TAK Server database" \
-      org.opencontainers.image.version="1.0.6" \
+      org.opencontainers.image.version="1.0.7" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

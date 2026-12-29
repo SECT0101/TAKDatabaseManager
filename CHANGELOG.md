@@ -2,6 +2,12 @@
 
 TDBM versions. Newest first.
 
+## 1.0.7
+The app works as before. For the infra-TAK Marketplace edition, run the new installer once: the Update button doesn't bring these fixes.
+
+- Security, infra-TAK Marketplace edition: if infra-TAK couldn't limit TDBM to Authentik admins while it was being deployed, Deploy still finished, and any Authentik user could have opened the page until the console next started. Deploy now stops instead.
+- Security, both editions: someone who had already broken into TDBM's container could make the server delete a file named "request", or write one named "result", in another folder. The part that stops and starts TAK Server now works only in TDBM's own folder.
+
 ## 1.0.6
 The app works as before. For the infra-TAK Marketplace edition, run the new installer once.
 
