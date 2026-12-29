@@ -31,8 +31,8 @@ NAME = 'TAK Database Manager'
 PRODUCT = 'TDBM'       # what the app calls itself
 GH_REPO = 'SECT0101/TAKDatabaseManager'      # where Update and Check look for the newest release
 REPO = f'https://github.com/{GH_REPO}.git'
-TAG = 'v1.0.6'
-SHA = 'fadbdcde6aea2bbec62e008bd3488cac85406809'  # the commit TAG points to
+TAG = 'v1.0.7'
+SHA = 'f383655bbfa666ab533bb6e46659b0d43ca11ed5'  # the commit TAG points to
 CHANNEL = 'release'           # the only update channel for now: GitHub's newest published release (not a pre-release)
 RELEASE_TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)$')
 VERSION_RE = re.compile(r'''(?m)^__version__\s*=\s*["'](\d+\.\d+\.\d+)["']\s*$''')
@@ -586,13 +586,24 @@ def _after_start(ctx, say):
 CTL_DIR = os.path.join(DATA_DIR, 'ctl')
 
 
-def _take_request(path, limit):
+def _open_ctl():
+    """The ctl folder, opened. The container could put a link to another folder in its place, so everything below
+    works in the folder opened here, never by its path. None when there is no such folder yet."""
+    try:
+        return os.open(CTL_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+
+
+def _take_request(ctl, limit):
     """What the request file says, up to limit bytes, and the file is gone. None when there is none."""
-    if not os.path.lexists(path):
+    try:
+        os.stat('request', dir_fd=ctl, follow_symlinks=False)
+    except FileNotFoundError:
         return None
     data = b''
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open('request', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=ctl)
         try:
             if stat.S_ISREG(os.fstat(fd).st_mode):
                 data = os.read(fd, limit)
@@ -600,21 +611,21 @@ def _take_request(path, limit):
             os.close(fd)
     except OSError:
         pass
-    os.remove(path)
+    os.remove('request', dir_fd=ctl)
     return data
 
 
-def _answer(path, text):
+def _answer(ctl, text):
     """A new file renamed into place, readable by the container's user."""
-    tmp = f'{path}.{secrets.token_hex(8)}'
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    tmp = f'result.{secrets.token_hex(8)}'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=ctl)
     with os.fdopen(fd, 'w', encoding='utf-8') as fh:
         fh.write(text)
         os.fchmod(fh.fileno(), 0o644)
-    os.replace(tmp, path)
+    os.replace(tmp, 'result', src_dir_fd=ctl, dst_dir_fd=ctl)
 
 
-def _handle_control(ctx, data):
+def _handle_control(ctx, ctl, data):
     m = re.fullmatch(rb'(stop|start|restart|status) ([0-9a-f]{32})\s*', data or b'')
     if not m or not ctx['load_settings']().get(S_TAK_CONTROL, True):
         return
@@ -632,15 +643,25 @@ def _handle_control(ctx, data):
         rc, out = 124, 'no answer within 5 minutes'
     if action != 'status':
         _say(f'TDBM asked: {action} TAK Server (exit {rc})')
-    _answer(os.path.join(CTL_DIR, 'result'), f'{rid} {rc}\n{out.strip()[:2000]}\n')
+    _answer(ctl, f'{rid} {rc}\n{out.strip()[:2000]}\n')
+
+
+def _ctl_round(ctx):
+    ctl = _open_ctl()
+    if ctl is None:
+        return
+    try:
+        data = _take_request(ctl, 200)
+        if data is not None and ctx['load_settings']().get(S_ENABLED):
+            _handle_control(ctx, ctl, data)
+    finally:
+        os.close(ctl)
 
 
 def _watch(ctx):
     while True:
         try:
-            data = _take_request(os.path.join(CTL_DIR, 'request'), 200)
-            if data is not None and ctx['load_settings']().get(S_ENABLED):
-                _handle_control(ctx, data)
+            _ctl_round(ctx)
         except Exception as e:  # noqa: BLE001 - the watch must go on
             _say(f'A request to stop or start TAK Server could not be handled: {str(e)[:200]}')
             time.sleep(30)
