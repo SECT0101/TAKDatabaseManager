@@ -1,4 +1,4 @@
-TAK Database Manager (TDBM) 1.0.5
+TAK Database Manager (TDBM) 1.0.6
 infra-TAK Marketplace edition
 =================================
 
@@ -13,16 +13,17 @@ TDBM works directly on TAK Server's database. Make a backup first, and try
 changes on a test server before your live one.
 
 NEEDS
-  - infra-TAK 10.5.1-alpha with TAK Server, Caddy and Authentik on this server
+  - infra-TAK with TAK Server, Caddy and Authentik on this server (tried on
+    infra-TAK 10.5.1-alpha and 10.5.2-alpha)
   - A DNS name for the page, for example db.example.com, pointing to
     the server
 
 INSTALL
-1. Copy TDBM-1.0.5-infra-TAK.zip to the infra-TAK server and unzip it:
-     unzip -o TDBM-1.0.5-infra-TAK.zip
+1. Copy TDBM-1.0.6-infra-TAK.zip to the infra-TAK server and unzip it:
+     unzip -o TDBM-1.0.6-infra-TAK.zip
 2. Run the installer. It checks the server, shows what it will do and asks
    once:
-     sudo bash install-tdbm-infratak-1.0.5.sh
+     sudo bash install-tdbm-infratak-1.0.6.sh
 3. In infra-TAK, open Marketplace, then TAK Database Manager,
    and press Deploy. The build takes a few minutes.
 4. Open the page, check the Dashboard and make your first backup on the
@@ -34,13 +35,13 @@ its data over and renames its folder. Nothing is deleted. Its page is off from
 then until you press Deploy.
 
 UPDATE
-Press Update on its page in infra-TAK. An infra-TAK update takes the
-Marketplace card out again: run this installer again after one, once there is
-a release made for the new infra-TAK version.
+Press Update on its page in infra-TAK.
+After an infra-TAK update it comes back by itself. If the new infra-TAK is too
+different, infra-TAK runs without it: run the installer from a newer release.
 
 REMOVE
 Press Remove on its page in infra-TAK, then:
-  sudo bash install-tdbm-infratak-1.0.5.sh --uninstall
+  sudo bash install-tdbm-infratak-1.0.6.sh --uninstall
 Its data stays on the server.
 
 LEGAL
