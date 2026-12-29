@@ -4,7 +4,8 @@
 #   sudo bash install-tdbm-infratak-@VERSION@.sh              checks first, shows what it will do, asks once
 #   sudo bash install-tdbm-infratak-@VERSION@.sh --uninstall  takes it out of infra-TAK's console again
 #
-# Made for infra-TAK @WANT_VERSION@. It stops, with nothing changed, if anything here doesn't match.
+# Tried on infra-TAK @TRIED@. On any other version it first checks that the module still
+# fits, and stops with nothing changed if it doesn't.
 # After it, press Deploy on the TAK Database Manager page in infra-TAK's Marketplace.
 #
 # If TDBM is already on this server from its own installer, its data is copied over and that install is put
@@ -13,7 +14,6 @@ set -euo pipefail
 umask 022
 
 VERSION='@VERSION@'
-WANT_VERSION='@WANT_VERSION@'
 NAME='TAK Database Manager'
 PRODUCT='TDBM'
 KEY='tdbm'
@@ -30,6 +30,8 @@ AK='http://127.0.0.1:9090'
 BACKUPS='/root/tdbm-infratak-backup'
 STAMP=$(date +%Y%m%d-%H%M%S)
 BACKUP="$BACKUPS/$STAMP"
+LIB="/usr/local/lib/$KEY-infratak"
+DROPIN="/etc/systemd/system/takwerx-console.service.d/50-$KEY-module.conf"
 MODE="${1:-install}"
 
 say()  { printf '%s\n' "$*"; }
@@ -69,6 +71,22 @@ setting() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(
 # aside <file or folder> <name>: moves it into this run's backup folder
 aside() { mkdir -p "$BACKUP/taken-out"; mv "$1" "$BACKUP/taken-out/$2"; }
 
+# keep_in: puts the module's files and infratak_hooks.py in $LIB, and has them checked before each start of the
+# console, so the module comes back by itself after an infra-TAK update.
+keep_in() {
+  install -d -m 755 "$LIB" "$(dirname "$DROPIN")"
+  local f
+  for f in infratak_hooks.py "$KEY.py" "$KEY.html" "$LOGO"; do install -m 644 "$WORK/$f" "$LIB/$f"; done
+  printf '%s\n' "# $NAME: puts its lines back in infra-TAK after an infra-TAK update" '[Service]' \
+    "ExecStartPre=-/usr/bin/python3 -I $LIB/infratak_hooks.py start app.py" > "$DROPIN"
+  rm -f "$DIR/.config/$KEY-module.json"          # what it noted about earlier starts
+  systemctl daemon-reload
+}
+keep_out() {
+  rm -f "$DROPIN" "$DIR/.config/$KEY-module.json"; rm -rf "$LIB"; systemctl daemon-reload || true
+  rmdir "$(dirname "$DROPIN")" 2>/dev/null || true
+}
+
 restart_console() {
   # Returns 0 once the console answers on its port again (up to 5 minutes), 1 if it doesn't.
   local since log code=000
@@ -95,6 +113,7 @@ if [ "$MODE" = --uninstall ]; then
   if [ "$(container_dir)" = "$INSTALL_DIR" ] || [ -n "$(setting "${KEY}_enabled")" ]; then
     die "$NAME is still deployed. In infra-TAK, open $NAME and press Remove first, then run this again."
   fi
+  if [ -e "$DROPIN" ] || [ -e "$LIB" ]; then keep_out; ok "Took out what puts the module back after an infra-TAK update"; fi
   if grep -qF "# >>> $NAME (Marketplace module)" "$APP"; then
     python3 "$WORK/infratak_hooks.py" remove "$APP" "$WORK/app.py"
     python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$WORK/app.py" \
@@ -120,15 +139,15 @@ fi
 
 # --- checks (nothing is changed here) --------------------------------------------------------------------
 say "$NAME ($PRODUCT $VERSION) for infra-TAK. Checking this server..."
-grep -q "^VERSION = \"$WANT_VERSION\"" "$APP" \
-  || die "this file is made for infra-TAK $WANT_VERSION, and $APP says $(grep -m1 '^VERSION' "$APP" || echo 'no version'). Look for a newer $PRODUCT release. Nothing was changed."
+ITK=$(sed -nE 's/^VERSION = "([^"]+)".*/\1/p' "$APP" | head -1); ITK=${ITK:-(unknown version)}
 # The app.py this run will leave, made on a copy now, so nothing is changed if it doesn't come out right.
 STATE=$(python3 "$WORK/infratak_hooks.py" state "$APP")
+[ "$STATE" != built-in ] || die "infra-TAK $ITK has $NAME in its Marketplace itself, so this file isn't needed. Nothing was changed."
 python3 "$WORK/infratak_hooks.py" apply "$APP" "$WORK/app.py" \
-  || die "the $NAME lines don't fit $APP (the line above says why). Nothing was changed."
+  || die "the $NAME lines don't fit infra-TAK $ITK (the line above says why). Look for a newer $PRODUCT release. Nothing was changed."
 case "$STATE" in
-  in) ok "infra-TAK $WANT_VERSION in $DIR already has the $NAME lines" ;;
-  *)  ok "infra-TAK $WANT_VERSION in $DIR, running as $CUSER" ;;
+  in) ok "infra-TAK $ITK in $DIR already has the $NAME lines" ;;
+  *)  ok "infra-TAK $ITK in $DIR, running as $CUSER" ;;
 esac
 [ -f /opt/tak/CoreConfig.xml ] && [ -d /opt/tak/certs/files ] \
   || die "TAK Server isn't on this server (no /opt/tak/CoreConfig.xml). $PRODUCT has to run next to it. Nothing was changed."
@@ -246,8 +265,10 @@ step() { say "  $n. $1"; shift; for l in "$@"; do say "     $l"; done; n=$((n+1)
 step "Keep a copy of everything it changes in $BACKUP"
 step "Put the module's 3 files in $DIR (the module, its page and its logo)"
 [ "$STATE" = in ] || step "Add its lines to $APP, so infra-TAK shows it in the Marketplace and" \
-  "sidebar, publishes its page and signs people in to it. An infra-TAK update takes these lines out" \
-  "again: run this file again after one."
+  "sidebar, publishes its page and signs people in to it"
+step "Put a small script in $LIB that runs before each start of the" \
+  "console. An infra-TAK update takes the module's lines out, and the script puts them back if they still" \
+  "fit. If they don't, infra-TAK runs without the module until there is a newer $PRODUCT release."
 [ -z "$SET_DOMAIN" ] || step "Set its address in infra-TAK's settings to $SET_DOMAIN, the one $PRODUCT uses now"
 step "Restart the infra-TAK console (about a minute). TAK Server and everything else keep running."
 if [ "$OWN" = yes ]; then
@@ -294,17 +315,22 @@ if [ "$STATE" != in ]; then
   cat "$WORK/app.py" > "$APP"          # the same file, owner and mode: only what is in it changes
   ok "Added the $NAME lines to app.py"
 fi
+[ ! -d "$LIB" ] || cp -a "$LIB" "$BACKUP/lib"
+keep_in
+ok "The module will come back by itself after an infra-TAK update"
 if [ -n "$SET_DOMAIN" ]; then
   systemctl stop takwerx-console || true
   set_domain "$SET_DOMAIN"; ok "Set its address to $SET_DOMAIN"
 fi
 if ! restart_console; then
   say "  The console didn't answer, so infra-TAK's code is being put back as it was."
+  keep_out
   cat "$BACKUP/app.py" > "$APP"
   for f in $FILES; do
     aside "$DIR/$f" "$(basename "$f")"
     [ ! -f "$BACKUP/$(basename "$f")" ] || cp -p "$BACKUP/$(basename "$f")" "$DIR/$f"
   done
+  if [ -d "$BACKUP/lib" ]; then cp -a "$BACKUP"/lib/. "$WORK/"; keep_in; fi
   if [ -n "$SET_DOMAIN" ]; then systemctl stop takwerx-console || true; set_domain ''; fi
   restart_console || true
   die "the console didn't start with $NAME, so infra-TAK's code is back as it was$([ "$OWN" = no ] || echo ", and your $PRODUCT wasn't touched"). See: journalctl -u takwerx-console -n 80"

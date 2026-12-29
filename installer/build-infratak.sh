@@ -6,7 +6,7 @@
 # build.sh makes the edition with its own installer, and this doesn't touch that one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-INFRATAK_VERSION='10.5.1-alpha'
+TRIED='10.5.1-alpha and 10.5.2-alpha'      # the infra-TAK versions this was tried on
 
 version_at() { git show "$1:tdbm/__init__.py" | sed -n "s/^__version__ = '\(.*\)'$/\1/p"; }
 VERSION=$(version_at HEAD)
@@ -25,7 +25,7 @@ for f in deploy/infra-tak/modules/tdbm.py deploy/infra-tak/templates/tdbm.html \
 done
 NAME="install-tdbm-infratak-$VERSION.sh"
 git show HEAD:installer/install-infratak-head.sh \
-  | sed -e "s/@VERSION@/$VERSION/g" -e "s/@WANT_VERSION@/$INFRATAK_VERSION/g" > "$WORK/$NAME"
+  | sed -e "s/@VERSION@/$VERSION/g" -e "s/@TRIED@/$TRIED/g" > "$WORK/$NAME"
 bash -n "$WORK/$NAME"
 tar -C "$WORK/payload" -czf - --owner=0 --group=0 --mtime=@0 --sort=name . | base64 -w 76 >> "$WORK/$NAME"
 chmod 755 "$WORK/$NAME"

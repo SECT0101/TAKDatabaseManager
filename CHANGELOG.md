@@ -2,6 +2,13 @@
 
 TDBM versions. Newest first.
 
+## 1.0.6
+The app works as before. For the infra-TAK Marketplace edition, run the new installer once.
+
+- infra-TAK Marketplace edition: an infra-TAK update no longer takes TDBM out of the Marketplace. A small script puts it back before infra-TAK's console starts. If the new infra-TAK is too different, infra-TAK runs without it instead of failing.
+- infra-TAK Marketplace edition: the installer works on any infra-TAK version it fits, not only 10.5.1-alpha. It checks first, and changes nothing if it doesn't fit.
+- Security: the Python packages are now checked against their known hashes when the container is built.
+
 ## 1.0.5
 Update recommended for every server where backups are uploaded.
 

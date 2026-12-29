@@ -1,4 +1,4 @@
-TDBM - TAK Database Manager 1.0.5
+TDBM - TAK Database Manager 1.0.6
 =================================
 
 A web page for TAK Server admins to back up, restore, clean up and fix the
@@ -22,10 +22,10 @@ NEEDS
     admin accounts
 
 INSTALL
-1. Copy TDBM-1.0.5.zip to the TAK Server and unzip it:
-     unzip -o TDBM-1.0.5.zip
+1. Copy TDBM-1.0.6.zip to the TAK Server and unzip it:
+     unzip -o TDBM-1.0.6.zip
 2. Run the installer and press Enter to accept the defaults:
-     sudo bash install-tdbm-1.0.5.sh
+     sudo bash install-tdbm-1.0.6.sh
 3. On infra-TAK the page is https://db.<your domain> behind Authentik.
    On a plain TAK Server the installer creates the first admin account and
    prints the HTTPS address (https://<server name or IP>:<port>).
@@ -39,7 +39,7 @@ UPDATE
 Run the new installer the same way. Backups, history and settings are kept.
 
 REMOVE
-  sudo bash install-tdbm-1.0.5.sh --uninstall
+  sudo bash install-tdbm-1.0.6.sh --uninstall
   (keeps backups and history; add --purge to remove them too)
 
 HOW IT KEEPS THE DATABASE SAFE

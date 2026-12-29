@@ -5,7 +5,7 @@ name: tdbm
 services:
   tdbm:
     build: .
-    image: tdbm:1.0.5
+    image: tdbm:1.0.6
     container_name: tdbm
     restart: unless-stopped
     env_file: tdbm.env

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# TDBM (TAK Database Manager) 1.0.5 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
+# TDBM (TAK Database Manager) 1.0.6 installer for a TAK Server (infra-TAK or plain TAK Server, with Docker).
 #
-#   sudo bash install-tdbm-1.0.5.sh              install or update
-#   sudo bash install-tdbm-1.0.5.sh --uninstall  remove (keeps backups, history and settings)
-#   sudo bash install-tdbm-1.0.5.sh --uninstall --purge   remove everything, backups too
+#   sudo bash install-tdbm-1.0.6.sh              install or update
+#   sudo bash install-tdbm-1.0.6.sh --uninstall  remove (keeps backups, history and settings)
+#   sudo bash install-tdbm-1.0.6.sh --uninstall --purge   remove everything, backups too
 #
 # It looks at the server and picks for itself:
 #   sign-in      Authentik (infra-TAK) when it is there, else TDBM's own admin accounts
@@ -23,7 +23,7 @@
 # database is only changed from TDBM's page, by an admin, in Maintenance Mode.
 set -euo pipefail
 
-VERSION="1.0.5"
+VERSION="1.0.6"
 BUILD="dev"
 APP_DIR=/opt/tdbm
 SNIPPET=/etc/caddy/snippets.d/61-tdbm.caddy

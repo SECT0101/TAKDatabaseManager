@@ -3,18 +3,31 @@
 """The lines infra-TAK's app.py needs for the TAK Database Manager module.
 
     python3 infratak_hooks.py apply|remove|state <app.py> [<result>]
+    python3 infratak_hooks.py start <app.py>
 
 infra-TAK's modules guide (docs/MODULE-DEVELOPMENT.md) names what a module needs in app.py itself: its Marketplace card,
 its sidebar entry, its web address, its sign-in, its version, its page and its place in the full uninstall. This adds
 them as blocks between marker lines, so they can be found and taken out again, and other modules' lines don't matter.
-Each block goes in front of one line infra-TAK already has. If one of those lines isn't there exactly once, nothing is
-written. state prints "in", "out", or "old" (an older version's lines).
+Each block goes in front of one line infra-TAK already has. If one of those lines isn't there exactly once, or a
+helper the module uses is gone or is called in another way, nothing is written.
+
+state prints "in", "out", "old" (an older version's lines) or "built-in" (infra-TAK has the module itself).
+start runs before each start of the console, and puts the lines back after an infra-TAK update took them out.
 """
 import ast
+import builtins
+import hashlib
+import json
+import os
 import re
+import subprocess
 import sys
+import time
 
-BEGIN, END = '# >>> TAK Database Manager (Marketplace module)', '# <<< TAK Database Manager'
+NAME, KEY, LOGO = 'TAK Database Manager', 'tdbm', 'tdbm-logo.png'
+REPO_LINE = "GH_REPO = 'SECT0101/TAKDatabaseManager'"          # in our own modules/tdbm.py
+VERSION = '2'                     # of this file: a new one gets a fresh try on the same infra-TAK
+BEGIN, END = f'# >>> {NAME} (Marketplace module)', f'# <<< {NAME}'
 
 # (the function the line is in, or None for the file's own level; the line the block goes in front of; the block)
 HOOKS = [
@@ -197,6 +210,10 @@ _MODULE_CTX['_ensure_authentik_tdbm_app'] = _ensure_authentik_tdbm_app
 OURS = re.compile(r'(?m)^[ ]*%s\n(?:.*\n)*?[ ]*%s\n' % (re.escape(BEGIN), re.escape(END)))
 
 
+class DoesNotFit(SystemExit):
+    """infra-TAK's code changed in a place this module needs."""
+
+
 def marked(line, block):
     indent = line[:len(line) - len(line.lstrip())]
     return f'{indent}{BEGIN}{block}{indent}{END}\n'
@@ -211,39 +228,261 @@ def current(text):
     return sorted(OURS.findall(text)) == sorted(marked(line, block) for _, line, block in HOOKS)
 
 
+def built_in(text):
+    """Whether infra-TAK itself has this module, so nothing of ours belongs in it."""
+    return f"@app.route('/{KEY}')" in remove(text)
+
+
 def apply(text):
     if current(text):
         return text
     text = remove(text)
     if BEGIN in text or END in text:
-        raise SystemExit('app.py has only half of this module\'s lines in it')
+        raise DoesNotFit('app.py has only half of this module\'s lines in it')
     for function, line, block in HOOKS:
         start, stop = 0, len(text)
         if function:
             m = re.search(r'(?m)^def %s\(' % function, text)
             if not m:
-                raise SystemExit(f'app.py has no {function}()')
+                raise DoesNotFit(f'app.py has no {function}()')
             start = m.end()
             after = re.search(r'(?m)^\S', text[text.index('\n', start) + 1:])
             stop = text.index('\n', start) + 1 + after.start() if after else stop
         found = [m.start() for m in re.finditer(r'(?m)^' + re.escape(line), text[start:stop])]
         if len(found) != 1:
-            raise SystemExit(f'app.py has the line "{line.strip()}" {len(found)} times{" in " + function if function else ""}')
+            raise DoesNotFit(f'app.py has the line "{line.strip()}" {len(found)} times{" in " + function if function else ""}')
         at = start + found[0]
         text = text[:at] + marked(line, block) + text[at:]
-    ast.parse(text)
     return text
 
 
+# --- do the lines still fit what infra-TAK's code offers? ------------------------------------------------
+
+FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _names(nodes):
+    """The names these statements make, not looking inside functions and classes."""
+    out, todo = set(), list(nodes)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, FUNCS + (ast.ClassDef,)):
+            out.add(n.name)
+            continue
+        if isinstance(n, ast.Lambda):
+            continue
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            out.add(n.id)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            out.update((a.asname or a.name).split('.')[0] for a in n.names)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            out.add(n.name)
+        todo.extend(ast.iter_child_nodes(n))
+    return out
+
+
+def _args(f):
+    a = f.args
+    return {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [y for y in (a.vararg, a.kwarg) if y]}
+
+
+def _takes(f, call):
+    """Whether the function f can be called the way this call does it."""
+    a = f.args
+    if any(isinstance(x, ast.Starred) for x in call.args) or any(k.arg is None for k in call.keywords):
+        return True
+    pos = [x.arg for x in a.posonlyargs + a.args]
+    named = {k.arg for k in call.keywords}
+    if len(call.args) > len(pos) and not a.vararg:
+        return False
+    if named - set(pos) - {x.arg for x in a.kwonlyargs} and not a.kwarg:
+        return False
+    need = set(pos[len(call.args):len(pos) - len(a.defaults)])
+    need |= {x.arg for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is None}
+    return not need - named
+
+
+def check(text, folder):
+    """Stops if a name, a helper or a way of calling one that this module needs isn't in infra-TAK's code. text is
+    app.py with the lines in it, and folder is infra-TAK's folder."""
+    def parse(src, name):
+        try:
+            return ast.parse(src)
+        except SyntaxError as e:
+            raise DoesNotFit(f'{name} would not read as Python (line {e.lineno})')
+    app = parse(text, 'app.py')
+    with open(os.path.join(folder, 'modules', '__init__.py'), encoding='utf-8') as fh:
+        registry = _names(parse(fh.read(), 'modules/__init__.py').body)
+    top = _names(app.body)
+    # `global` names set inside a function are the file's own too
+    top |= {x for n in ast.walk(app) if isinstance(n, ast.Global) for x in n.names}
+    helpers = {n.name: n for n in app.body if isinstance(n, FUNCS)}
+    ours, at = [], 0
+    for m in OURS.finditer(text):
+        first = text.count('\n', 0, m.start()) + 1
+        ours.append((first, first + m.group(0).count('\n')))
+
+    def missing(what):
+        raise DoesNotFit(f"infra-TAK's code no longer has {what}, which this module needs")
+
+    def look(node, known, near, inside):
+        """Goes through the code, and checks what is on our lines."""
+        if isinstance(node, FUNCS + (ast.Lambda,)):
+            body = node.body if isinstance(node.body, list) else [node.body]
+            known = known | _args(node) | _names(body)
+            near = {**near, **{n.name: n for n in ast.walk(node) if isinstance(n, FUNCS) and n is not node}}
+        mine = inside or any(a <= getattr(node, 'lineno', 0) <= b for a, b in ours)
+        if mine:
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in known \
+                    and not hasattr(builtins, node.id):
+                missing(node.id)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                f = near.get(node.func.id) or helpers.get(node.func.id)
+                if f and not _takes(f, node):
+                    raise DoesNotFit(f"infra-TAK's {f.name}() is called in another way now")
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'mod_registry' \
+                    and node.attr not in registry and node.attr != KEY:
+                missing(f'modules.{node.attr}')
+        for child in ast.iter_child_nodes(node):
+            look(child, known, near, mine)
+
+    for node in app.body:
+        end = getattr(node, 'end_lineno', 0)
+        if any(node.lineno <= b and end >= a for a, b in ours):
+            look(node, top, {}, False)
+    # what the module itself takes from infra-TAK
+    ctx = {k.value for n in ast.walk(app) if isinstance(n, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == '_MODULE_CTX' for t in n.targets) and isinstance(n.value, ast.Dict)
+           for k in n.value.keys if isinstance(k, ast.Constant)}
+    ctx |= set(re.findall(r"_MODULE_CTX(?:\.setdefault\(|\[)'(\w+)'", text))
+    with open(os.path.join(HERE, f'{KEY}.py'), encoding='utf-8') as fh:
+        module = parse(fh.read(), f'{KEY}.py')
+    for n in ast.walk(module):
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == 'ctx' \
+                and isinstance(n.slice, ast.Constant) and n.slice.value not in ctx:
+            missing(f'{n.slice.value} for modules')
+        if isinstance(n, ast.ImportFrom) and n.level == 1 and not n.module:
+            for a in n.names:
+                if a.name not in registry:
+                    missing(f'modules.{a.name}')
+
+
+# --- before each start of the console --------------------------------------------------------------------
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = {f'{KEY}.py': 'modules', f'{KEY}.html': 'templates', LOGO: 'static/logos'}
+TRIES, MINUTES = 3, 10       # so many starts that failed, in so many minutes, and the module is taken out
+
+
+def write(path, data, like=None):
+    """Replaces a file in one step, keeping the owner and mode of the one that is there."""
+    st = os.stat(like or path)
+    tmp = f'{path}.{KEY}-tmp'
+    with open(tmp, 'wb') as fh:
+        fh.write(data)
+    os.chmod(tmp, st.st_mode & 0o777 if like is None else 0o644)
+    if os.geteuid() == 0:
+        os.chown(tmp, st.st_uid, st.st_gid)
+    os.replace(tmp, path)
+
+
+def restarts():
+    """How many times systemd has started the console again by itself, or None if it won't say."""
+    try:
+        r = subprocess.run(['systemctl', 'show', '-p', 'NRestarts', '--value', 'takwerx-console'],
+                           capture_output=True, text=True, timeout=10)
+        return int(r.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def start(app):
+    """An infra-TAK update puts its own app.py back, which takes our lines out. This runs before the console starts,
+    and puts them in again if they still fit. If they don't, or if the console keeps failing to start on a new
+    version, infra-TAK is left as it came, without this module."""
+    folder = os.path.dirname(os.path.abspath(app))
+    state_file = os.path.join(folder, '.config', f'{KEY}-module.json')
+    with open(app, encoding='utf-8', newline='') as fh:
+        text = fh.read()
+    clean = remove(text)
+    this = hashlib.sha256((clean + VERSION).encode()).hexdigest()
+    try:
+        with open(state_file, encoding='utf-8') as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        state = {}
+    now = time.time()
+    if state.get('app') != this:
+        state = {'app': this, 'starts': [], 'good': False, 'out': ''}
+    starts = state['starts']
+    if starts and now - starts[-1] > MINUTES * 60:
+        state['good'] = True             # it ran for a while, so later trouble isn't the module's
+    state['starts'] = [t for t in starts if 0 <= now - t < MINUTES * 60] + [now]
+
+    why = state['out']
+    if built_in(text):
+        why = 'infra-TAK has this module itself now'
+    elif not why and not state['good'] and len(state['starts']) > TRIES:
+        # Someone may have restarted it by hand that often, which systemd counts apart.
+        by_itself = restarts()
+        if len(state['starts']) > 2 * TRIES if by_itself is None else by_itself >= TRIES:
+            why = state['out'] = 'the console kept failing to start with it'
+    if not why:
+        try:
+            new = apply(text)
+            if new != text or not state.get('checked'):
+                check(new, folder)
+                state['checked'] = True
+        except DoesNotFit as e:
+            why = str(e)
+    if why:
+        if clean != text:
+            write(app, clean.encode())
+        # A module file that infra-TAK can't use could stop its console, so it goes too. Ours is kept in HERE.
+        path = os.path.join(folder, 'modules', f'{KEY}.py')
+        if not built_in(text) and os.path.isfile(path):
+            with open(path, encoding='utf-8') as fh:
+                if REPO_LINE in fh.read():
+                    os.remove(path)
+        print(f'{NAME}: left out of infra-TAK: {why}. Its own container keeps running.', flush=True)
+    else:
+        for name, where in FILES.items():
+            with open(os.path.join(HERE, name), 'rb') as fh:
+                data = fh.read()
+            path = os.path.join(folder, where, name)
+            try:
+                with open(path, 'rb') as fh:
+                    same = fh.read() == data
+            except OSError:
+                same = False
+            if not same:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                write(path, data, like=app)
+        if new != text:
+            write(app, new.encode())
+            print(f"{NAME}: put its lines back in infra-TAK's app.py", flush=True)
+    tmp = f'{state_file}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(state, fh)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_file)
+
+
 def main():
-    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ('apply', 'remove', 'state'):
+    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ('apply', 'remove', 'state', 'start'):
         raise SystemExit(__doc__)
+    if sys.argv[1] == 'start':
+        return start(sys.argv[2])
     with open(sys.argv[2], encoding='utf-8', newline='') as fh:
         text = fh.read()
     if sys.argv[1] == 'state':
-        print('out' if BEGIN not in text else 'in' if current(text) else 'old')
+        print('built-in' if built_in(text) else 'out' if BEGIN not in text else 'in' if current(text) else 'old')
         return
-    text = apply(text) if sys.argv[1] == 'apply' else remove(text)
+    if sys.argv[1] == 'apply':
+        text = apply(text)
+        check(text, os.path.dirname(os.path.abspath(sys.argv[2])))
+    else:
+        text = remove(text)
     with open(sys.argv[3] if len(sys.argv) == 4 else sys.argv[2], 'w', encoding='utf-8', newline='') as fh:
         fh.write(text)
 
